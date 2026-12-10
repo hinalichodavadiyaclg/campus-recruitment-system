@@ -75,16 +75,19 @@ export const NAVIGATION_GROUPS = [
         permission: PERMISSION_IDS.APPLICATION_READ
       },
       {
-        id: 'nav-interviews',
-        label: 'Interviews',
-        path: '/interviews',
-        icon: 'CalendarIcon'
+        id: 'nav-my-offers',
+        label: 'My Offers',
+        path: '/my-offers',
+        icon: 'AwardIcon',
+        roles: ['ROLE_STUDENT', 'STUDENT']
       },
       {
         id: 'nav-placements',
         label: 'Placements',
         path: '/placements',
-        icon: 'GraduationCapIcon'
+        icon: 'GraduationCapIcon',
+        permission: PERMISSION_IDS.APPLICATION_READ,
+        excludeRoles: ['ROLE_STUDENT', 'STUDENT']
       },
       {
         id: 'nav-workshops',
@@ -172,8 +175,22 @@ export const NAVIGATION_GROUPS = [
  * - For items with children (submenus), checks children recursively and fails if no children accessible.
  */
 export function canAccessNavItem(item, hasPermission, options = {}) {
-  const { loading = false } = options;
+  const { loading = false, user, role } = options;
   if (!item) return false;
+
+  const userType = user?.userType;
+  const roleId = role?.id || user?.roleId;
+
+  // 1. Role-specific inclusion / exclusion
+  if (Array.isArray(item.roles) && item.roles.length > 0) {
+    const hasRole = item.roles.includes(roleId) || (userType && item.roles.includes(userType));
+    if (!hasRole) return false;
+  }
+
+  if (Array.isArray(item.excludeRoles) && item.excludeRoles.length > 0) {
+    const isExcluded = item.excludeRoles.includes(roleId) || (userType && item.excludeRoles.includes(userType));
+    if (isExcluded) return false;
+  }
 
   if (item.permission) {
     if (loading || typeof hasPermission !== 'function') {

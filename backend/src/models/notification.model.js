@@ -20,6 +20,12 @@ const notificationSchema = new mongoose.Schema(
         'APPLICATION_RECEIVED',
         'APPLICATION_STATUS_CHANGED',
         'APPLICATION_WITHDRAWN',
+        'INTERVIEW_SCHEDULED',
+        'INTERVIEW_RESCHEDULED',
+        'INTERVIEW_CANCELLED',
+        'INTERVIEW_RESULT_PUBLISHED',
+        'ASSESSMENT_SCHEDULED',
+        'ASSESSMENT_RESULT_PUBLISHED',
         'SYSTEM'
       ],
       default: 'SYSTEM'
@@ -38,7 +44,7 @@ const notificationSchema = new mongoose.Schema(
     },
     relatedResourceType: {
       type: String,
-      enum: ['JOB', 'APPLICATION', 'SYSTEM'],
+      enum: ['JOB', 'APPLICATION', 'INTERVIEW', 'SYSTEM'],
       default: 'SYSTEM'
     },
     relatedResourceId: {

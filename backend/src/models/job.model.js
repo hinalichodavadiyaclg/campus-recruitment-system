@@ -31,6 +31,71 @@ const eligibilityCriteriaSchema = new Schema(
   { _id: false }
 );
 
+export const DEFAULT_PIPELINE_STAGES = [
+  {
+    stageId: 'stage_screening',
+    name: 'Resume Screening',
+    mappedStatus: 'UNDER_REVIEW',
+    order: 1,
+    description: 'Initial profile and document screening.',
+    isMandatory: true
+  },
+  {
+    stageId: 'stage_assessment',
+    name: 'Assessment / Evaluation',
+    mappedStatus: 'ASSESSMENT',
+    order: 2,
+    description: 'Evaluation test, assignment, or aptitude round.',
+    isMandatory: true
+  },
+  {
+    stageId: 'stage_interview',
+    name: 'Interview',
+    mappedStatus: 'INTERVIEW',
+    order: 3,
+    description: 'Candidate interview and evaluation.',
+    isMandatory: true
+  }
+];
+
+export const recruitmentStageSchema = new Schema(
+  {
+    stageId: { type: String, required: true, trim: true },
+    name: { type: String, required: true, trim: true, minlength: 2, maxlength: 100 },
+    mappedStatus: {
+      type: String,
+      enum: ['UNDER_REVIEW', 'SHORTLISTED', 'ASSESSMENT', 'INTERVIEW', 'SELECTED'],
+      required: true,
+      default: 'UNDER_REVIEW'
+    },
+    order: { type: Number, required: true, min: 1 },
+    description: { type: String, trim: true, maxlength: 500, default: '' },
+    isMandatory: { type: Boolean, default: true }
+  },
+  { _id: false }
+);
+
+export const pipelineVersionSchema = new Schema(
+  {
+    version: { type: Number, required: true, default: 1 },
+    stages: [recruitmentStageSchema],
+    lastModifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    lastModifiedAt: { type: Date, default: Date.now }
+  },
+  { _id: false }
+);
+
+export const pipelineHistorySchema = new Schema(
+  {
+    version: { type: Number, required: true },
+    stages: [recruitmentStageSchema],
+    archivedAt: { type: Date, default: Date.now },
+    archivedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    reason: { type: String, trim: true }
+  },
+  { _id: false }
+);
+
 const jobHistorySchema = new Schema(
   {
     action: { type: String, required: true, trim: true },
@@ -99,6 +164,24 @@ const jobSchema = new Schema(
       min: 1
     },
     compensation: compensationSchema,
+    pipelineControl: {
+      type: String,
+      enum: ['COMPANY', 'UNIVERSITY'],
+      default: 'COMPANY',
+      index: true
+    },
+    companyCanModifyPipeline: {
+      type: Boolean,
+      default: false
+    },
+    pipeline: {
+      type: pipelineVersionSchema,
+      default: () => ({
+        version: 1,
+        stages: DEFAULT_PIPELINE_STAGES
+      })
+    },
+    pipelineHistory: [pipelineHistorySchema],
     selectionProcess: [{ type: String, trim: true }],
     eligibilityMode: {
       type: String,

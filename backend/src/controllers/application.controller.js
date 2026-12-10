@@ -83,6 +83,20 @@ export const updateStatus = asyncHandler(async (request, response) =>
   )
 );
 
+export const bulkUpdateStatus = asyncHandler(async (request, response) =>
+  sendSuccess(
+    response,
+    200,
+    await applicationService.bulkUpdateApplicationStatus({
+      auth: request.auth,
+      applicationIds: response.locals.input?.body?.applicationIds || request.body.applicationIds,
+      status: response.locals.input?.body?.status || request.body.status,
+      note: response.locals.input?.body?.note || request.body.note,
+      reviewerNotes: response.locals.input?.body?.reviewerNotes || request.body.reviewerNotes
+    })
+  )
+);
+
 export const withdraw = asyncHandler(async (request, response) =>
   sendSuccess(
     response,

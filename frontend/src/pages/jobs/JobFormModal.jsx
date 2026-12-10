@@ -10,13 +10,45 @@ import {
   CheckIcon,
   AlertCircleIcon,
   TrashIcon,
-  RefreshCwIcon
+  RefreshCwIcon,
+  ChevronUpIcon,
+  ChevronDownIcon,
+  BuildingIcon,
+  UserCheckIcon,
+  AwardIcon
 } from '../../components/common/Icons.jsx';
 import {
   getJobTypeLabel,
   getWorkModeLabel,
   formatDate
 } from '../../utils/job-helpers.js';
+
+export const DEFAULT_PIPELINE_STAGES = [
+  {
+    stageId: 'stage_screening',
+    name: 'Resume Screening',
+    mappedStatus: 'UNDER_REVIEW',
+    order: 1,
+    description: 'Initial profile and document screening.',
+    isMandatory: true
+  },
+  {
+    stageId: 'stage_assessment',
+    name: 'Assessment / Evaluation',
+    mappedStatus: 'ASSESSMENT',
+    order: 2,
+    description: 'Evaluation test, assignment, or aptitude round.',
+    isMandatory: true
+  },
+  {
+    stageId: 'stage_interview',
+    name: 'Interview',
+    mappedStatus: 'INTERVIEW',
+    order: 3,
+    description: 'Candidate interview and evaluation.',
+    isMandatory: true
+  }
+];
 
 const DEFAULT_FORM = {
   companyId: '',
@@ -37,7 +69,14 @@ const DEFAULT_FORM = {
   },
   requiredSkills: '',
   preferredSkills: '',
-  selectionProcess: ['Resume Screening', 'Technical Assessment', 'HR Interview'],
+  pipelineControl: 'COMPANY',
+  companyCanModifyPipeline: false,
+  pipeline: {
+    version: 1,
+    stages: DEFAULT_PIPELINE_STAGES
+  },
+  selectionProcess: ['Resume Screening', 'Assessment / Evaluation', 'Interview'],
+  pipelineChangeReason: '',
   eligibilityMode: 'ALL_STUDENTS',
   eligibilityCriteria: {
     allowedDepartmentIds: [],
@@ -88,6 +127,18 @@ export function JobFormModal({
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState({});
   const [newSelectionStep, setNewSelectionStep] = useState('');
+  const [newStageName, setNewStageName] = useState('');
+  const [newStageMappedStatus, setNewStageMappedStatus] = useState('UNDER_REVIEW');
+
+  const pipelineControl = isEdit
+    ? (job?.pipelineControl || (job?.createdBy?._id === user?.id || job?.createdBy === user?.id ? 'COMPANY' : 'UNIVERSITY'))
+    : (isCompany ? 'COMPANY' : 'UNIVERSITY');
+
+  const canModifyPipeline = useMemo(() => {
+    if (isStaff) return true;
+    if (pipelineControl === 'COMPANY') return true;
+    return Boolean(job?.companyCanModifyPipeline || formData.companyCanModifyPipeline);
+  }, [isStaff, pipelineControl, job, formData.companyCanModifyPipeline]);
 
   // Eligibility specific state
   const [isAllDepartments, setIsAllDepartments] = useState(true);
@@ -200,7 +251,36 @@ export function JobFormModal({
           salaryFormat: job.compensation?.salaryFormat || 'PER_ANNUM',
           additionalPerks: job.compensation?.additionalPerks || ''
         },
-        selectionProcess: Array.isArray(job.selectionProcess) ? [...job.selectionProcess] : [],
+        pipelineControl: job.pipelineControl || (isCompany ? 'COMPANY' : 'UNIVERSITY'),
+        companyCanModifyPipeline: Boolean(job.companyCanModifyPipeline),
+        pipeline: {
+          version: job.pipeline?.version || 1,
+          stages:
+            job.pipeline && Array.isArray(job.pipeline.stages) && job.pipeline.stages.length > 0
+              ? job.pipeline.stages
+              : Array.isArray(job.selectionProcess) && job.selectionProcess.length > 0
+              ? job.selectionProcess.map((stepName, idx) => ({
+                  stageId: `stage_${idx + 1}`,
+                  name: stepName,
+                  mappedStatus:
+                    idx === 0
+                      ? 'UNDER_REVIEW'
+                      : idx === job.selectionProcess.length - 1
+                      ? 'INTERVIEW'
+                      : 'ASSESSMENT',
+                  order: idx + 1,
+                  description: '',
+                  isMandatory: true
+                }))
+              : DEFAULT_PIPELINE_STAGES
+        },
+        selectionProcess:
+          job.pipeline && Array.isArray(job.pipeline.stages) && job.pipeline.stages.length > 0
+            ? job.pipeline.stages.map((st) => st.name)
+            : Array.isArray(job.selectionProcess) && job.selectionProcess.length > 0
+            ? [...job.selectionProcess]
+            : DEFAULT_PIPELINE_STAGES.map((st) => st.name),
+        pipelineChangeReason: '',
         eligibilityMode: job.eligibilityMode || (hasDeptRestrictions || hasCourseRestrictions ? 'RESTRICTED' : 'ALL_STUDENTS'),
         eligibilityCriteria: {
           allowedDepartmentIds: savedDeptIds,
@@ -228,6 +308,12 @@ export function JobFormModal({
 
       setFormData({
         ...DEFAULT_FORM,
+        pipelineControl: isCompany ? 'COMPANY' : 'UNIVERSITY',
+        pipeline: {
+          version: 1,
+          stages: DEFAULT_PIPELINE_STAGES
+        },
+        selectionProcess: DEFAULT_PIPELINE_STAGES.map((st) => st.name),
         responsibilities: [''],
         eligibilityMode: 'ALL_STUDENTS',
         deadline: future.toISOString().slice(0, 16)
@@ -300,6 +386,108 @@ export function JobFormModal({
     setFormData((prev) => ({
       ...prev,
       selectionProcess: prev.selectionProcess.filter((_, i) => i !== index)
+    }));
+  };
+
+  // Pipeline stage actions (Add, Rename, Remove, Reorder, Status Mapping)
+  const handleAddStage = () => {
+    if (!newStageName.trim() || !canModifyPipeline) return;
+    const newStage = {
+      stageId: `stage_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      name: newStageName.trim(),
+      mappedStatus: newStageMappedStatus,
+      order: (formData.pipeline?.stages?.length || 0) + 1,
+      description: '',
+      isMandatory: true
+    };
+    setFormData((prev) => {
+      const updatedStages = [...(prev.pipeline?.stages || []), newStage].map((s, idx) => ({
+        ...s,
+        order: idx + 1
+      }));
+      return {
+        ...prev,
+        pipeline: {
+          ...(prev.pipeline || { version: 1 }),
+          stages: updatedStages
+        },
+        selectionProcess: updatedStages.map((s) => s.name)
+      };
+    });
+    setNewStageName('');
+    setNewStageMappedStatus('UNDER_REVIEW');
+  };
+
+  const handleRemoveStage = (index) => {
+    if (!canModifyPipeline) return;
+    if ((formData.pipeline?.stages?.length || 0) <= 1) return;
+    setFormData((prev) => {
+      const updatedStages = prev.pipeline.stages.filter((_, i) => i !== index).map((s, idx) => ({
+        ...s,
+        order: idx + 1
+      }));
+      return {
+        ...prev,
+        pipeline: {
+          ...prev.pipeline,
+          stages: updatedStages
+        },
+        selectionProcess: updatedStages.map((s) => s.name)
+      };
+    });
+  };
+
+  const handleRenameStage = (index, newName) => {
+    if (!canModifyPipeline) return;
+    setFormData((prev) => {
+      const updatedStages = prev.pipeline.stages.map((st, i) =>
+        i === index ? { ...st, name: newName } : st
+      );
+      return {
+        ...prev,
+        pipeline: {
+          ...prev.pipeline,
+          stages: updatedStages
+        },
+        selectionProcess: updatedStages.map((s) => s.name)
+      };
+    });
+  };
+
+  const handleStageMappedStatusChange = (index, newStatus) => {
+    if (!canModifyPipeline) return;
+    setFormData((prev) => {
+      const updatedStages = prev.pipeline.stages.map((st, i) =>
+        i === index ? { ...st, mappedStatus: newStatus } : st
+      );
+      return {
+        ...prev,
+        pipeline: {
+          ...prev.pipeline,
+          stages: updatedStages
+        }
+      };
+    });
+  };
+
+  const handleMoveStage = (index, direction) => {
+    if (!canModifyPipeline) return;
+    const stages = [...(formData.pipeline?.stages || [])];
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= stages.length) return;
+
+    const temp = stages[index];
+    stages[index] = stages[targetIndex];
+    stages[targetIndex] = temp;
+
+    const reordered = stages.map((s, idx) => ({ ...s, order: idx + 1 }));
+    setFormData((prev) => ({
+      ...prev,
+      pipeline: {
+        ...prev.pipeline,
+        stages: reordered
+      },
+      selectionProcess: reordered.map((s) => s.name)
     }));
   };
 
@@ -638,7 +826,21 @@ export function JobFormModal({
           salaryFormat: formData.compensation.salaryFormat || 'PER_ANNUM',
           additionalPerks: formData.compensation.additionalPerks?.trim() || undefined
         },
-        selectionProcess: formData.selectionProcess,
+        pipelineControl: formData.pipelineControl,
+        companyCanModifyPipeline: Boolean(formData.companyCanModifyPipeline),
+        pipeline: {
+          version: formData.pipeline?.version || 1,
+          stages: (formData.pipeline?.stages || []).map((st, idx) => ({
+            stageId: st.stageId,
+            name: st.name.trim(),
+            mappedStatus: st.mappedStatus,
+            order: idx + 1,
+            description: st.description || '',
+            isMandatory: st.isMandatory !== false
+          }))
+        },
+        pipelineChangeReason: formData.pipelineChangeReason?.trim() || undefined,
+        selectionProcess: (formData.pipeline?.stages || []).map((s) => s.name.trim()),
         eligibilityMode: formData.eligibilityMode,
         eligibilityCriteria: {
           allowedDepartmentIds: payloadAllowedDeptIds,
@@ -1340,65 +1542,289 @@ export function JobFormModal({
         {currentStepIndex === 3 && (
           <div className="job-form-tab-pane">
             <div className="form-grid">
-              {/* Selection Stages Builder */}
-              <div className="field" style={{ marginBottom: '14px' }}>
-                <label>Recruitment Selection Stages</label>
-                <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
-                  <input
-                    type="text"
-                    placeholder="e.g. Online Assessment, Technical Interview, HR Round"
-                    value={newSelectionStep}
-                    onChange={(e) => setNewSelectionStep(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddSelectionStep();
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={handleAddSelectionStep}
-                    style={{ flexShrink: 0 }}
-                  >
-                    <PlusIcon size={14} /> Add Stage
-                  </button>
+              {/* Recruitment Pipeline & Selection Stages Builder */}
+              <div className="field" style={{ marginBottom: '18px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                  <label style={{ fontSize: '0.95rem', fontWeight: 600, margin: 0 }}>
+                    Hiring Pipeline & Selection Stages
+                  </label>
+                  <span className={`badge ${pipelineControl === 'COMPANY' ? 'info' : 'success'}`} style={{ fontSize: '0.75rem' }}>
+                    {pipelineControl === 'COMPANY' ? 'Company Configured' : 'University Managed'}
+                  </span>
+                </div>
+                <p style={{ fontSize: '0.82rem', color: 'var(--muted)', margin: '0 0 12px 0' }}>
+                  Define the sequential stages candidates will progress through during recruitment. Each stage links to a standardized system evaluation status.
+                </p>
+
+                {/* Pipeline Governance Controls for Staff */}
+                {isStaff && (
+                  <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'center' }}>
+                      <div style={{ flex: '1 1 200px' }}>
+                        <label style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: '4px' }}>
+                          Pipeline Authority / Ownership
+                        </label>
+                        <select
+                          value={formData.pipelineControl || 'UNIVERSITY'}
+                          onChange={(e) => handleChange('pipelineControl', e.target.value)}
+                          style={{ fontSize: '0.84rem', padding: '6px 10px', width: '100%' }}
+                        >
+                          <option value="UNIVERSITY">University Governed (Recommended)</option>
+                          <option value="COMPANY">Company Managed</option>
+                        </select>
+                      </div>
+
+                      <div style={{ flex: '1 1 220px', display: 'flex', alignItems: 'center', paddingTop: '18px' }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '0.84rem', color: '#1e293b' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(formData.companyCanModifyPipeline)}
+                            onChange={(e) => handleChange('companyCanModifyPipeline', e.target.checked)}
+                            style={{ width: '16px', height: '16px', accentColor: 'var(--teal)' }}
+                          />
+                          <span>Allow Hiring Company to customize stages</span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Read-Only Notice for Company when locked */}
+                {isCompany && !canModifyPipeline && (
+                  <div style={{ background: '#fef3c7', border: '1px solid #fde68a', borderRadius: '8px', padding: '10px 14px', marginBottom: '14px', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.84rem', color: '#92400e' }}>
+                    <AlertCircleIcon size={16} />
+                    <span>This job uses a University-Governed hiring pipeline. Stages are managed by placement coordinators and cannot be altered.</span>
+                  </div>
+                )}
+
+                {/* Visual Pipeline Flow Stepper */}
+                <div style={{ background: '#f1f5f9', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px', overflowX: 'auto' }}>
+                  <div style={{ fontSize: '0.76rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px' }}>
+                    Candidate Evaluation Flow ({formData.pipeline?.stages?.length || 0} stages)
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 'max-content' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', background: '#ffffff', padding: '4px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', color: '#475569' }}>
+                      <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#64748b' }}></span>
+                      <span>Applied (Initial)</span>
+                    </div>
+                    <span style={{ color: '#94a3b8', fontWeight: 'bold' }}>&rarr;</span>
+
+                    {(formData.pipeline?.stages || []).map((stage, idx) => (
+                      <React.Fragment key={stage.stageId || idx}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', background: '#e0f2fe', padding: '4px 10px', borderRadius: '6px', border: '1px solid #bae6fd', color: '#0369a1', fontWeight: 500 }}>
+                          <span style={{ background: '#0284c7', color: '#ffffff', borderRadius: '50%', width: '16px', height: '16px', display: 'grid', placeItems: 'center', fontSize: '0.68rem', fontWeight: 'bold' }}>
+                            {idx + 1}
+                          </span>
+                          <span>{stage.name || `Stage ${idx + 1}`}</span>
+                          <span style={{ fontSize: '0.7rem', color: '#0284c7', opacity: 0.85 }}>({stage.mappedStatus})</span>
+                        </div>
+                        <span style={{ color: '#94a3b8', fontWeight: 'bold' }}>&rarr;</span>
+                      </React.Fragment>
+                    ))}
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', background: '#dcfce7', padding: '4px 10px', borderRadius: '6px', border: '1px solid #bbf7d0', color: '#15803d', fontWeight: 600 }}>
+                      <CheckIcon size={12} color="#16a34a" />
+                      <span>Hired / Offered</span>
+                    </div>
+                  </div>
                 </div>
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                  {formData.selectionProcess.map((step, idx) => (
-                    <span
-                      key={idx}
-                      className="badge neutral"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '6px 10px',
-                        fontSize: '0.82rem'
-                      }}
-                    >
-                      <b>{idx + 1}.</b> {step}
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveSelectionStep(idx)}
+                {/* Interactive Stage Configuration List */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '14px' }}>
+                  {(formData.pipeline?.stages || []).map((stage, idx) => {
+                    const isFirst = idx === 0;
+                    const isLast = idx === (formData.pipeline?.stages?.length || 0) - 1;
+                    return (
+                      <div
+                        key={stage.stageId || idx}
                         style={{
-                          background: 'none',
-                          border: 'none',
-                          padding: 0,
-                          cursor: 'pointer',
-                          color: 'var(--red)',
-                          display: 'grid',
-                          placeItems: 'center'
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '10px',
+                          padding: '8px 12px',
+                          background: '#ffffff',
+                          border: '1px solid #e2e8f0',
+                          borderRadius: '8px',
+                          boxShadow: '0 1px 2px rgba(0,0,0,0.03)'
                         }}
-                        title="Remove stage"
                       >
-                        <XIcon size={12} />
-                      </button>
-                    </span>
-                  ))}
+                        {/* Reorder Buttons */}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                          <button
+                            type="button"
+                            disabled={isFirst || !canModifyPipeline}
+                            onClick={() => handleMoveStage(idx, 'up')}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              cursor: isFirst || !canModifyPipeline ? 'not-allowed' : 'pointer',
+                              opacity: isFirst || !canModifyPipeline ? 0.3 : 0.8,
+                              padding: '2px',
+                              display: 'grid',
+                              placeItems: 'center'
+                            }}
+                            title="Move Stage Up"
+                          >
+                            <ChevronUpIcon size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isLast || !canModifyPipeline}
+                            onClick={() => handleMoveStage(idx, 'down')}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              cursor: isLast || !canModifyPipeline ? 'not-allowed' : 'pointer',
+                              opacity: isLast || !canModifyPipeline ? 0.3 : 0.8,
+                              padding: '2px',
+                              display: 'grid',
+                              placeItems: 'center'
+                            }}
+                            title="Move Stage Down"
+                          >
+                            <ChevronDownIcon size={14} />
+                          </button>
+                        </div>
+
+                        {/* Stage Number Badge */}
+                        <span
+                          style={{
+                            background: '#0f172a',
+                            color: '#ffffff',
+                            width: '24px',
+                            height: '24px',
+                            borderRadius: '50%',
+                            display: 'grid',
+                            placeItems: 'center',
+                            fontSize: '0.75rem',
+                            fontWeight: 'bold',
+                            flexShrink: 0
+                          }}
+                        >
+                          {idx + 1}
+                        </span>
+
+                        {/* Stage Name Input */}
+                        <input
+                          type="text"
+                          value={stage.name}
+                          disabled={!canModifyPipeline}
+                          onChange={(e) => handleRenameStage(idx, e.target.value)}
+                          placeholder="Stage Name (e.g. Technical Round)"
+                          style={{
+                            flex: '2 1 180px',
+                            padding: '6px 10px',
+                            fontSize: '0.86rem',
+                            borderRadius: '6px',
+                            border: '1px solid #cbd5e1'
+                          }}
+                        />
+
+                        {/* Mapped Status Dropdown */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flex: '1 1 150px' }}>
+                          <label style={{ fontSize: '0.76rem', color: '#64748b', whiteSpace: 'nowrap', margin: 0 }}>
+                            Maps to:
+                          </label>
+                          <select
+                            value={stage.mappedStatus || 'UNDER_REVIEW'}
+                            disabled={!canModifyPipeline}
+                            onChange={(e) => handleStageMappedStatusChange(idx, e.target.value)}
+                            style={{
+                              padding: '6px 8px',
+                              fontSize: '0.82rem',
+                              borderRadius: '6px',
+                              border: '1px solid #cbd5e1',
+                              width: '100%'
+                            }}
+                          >
+                            <option value="UNDER_REVIEW">Under Review (Screening)</option>
+                            <option value="ASSESSMENT">Assessment (Test / Task)</option>
+                            <option value="INTERVIEW">Interview (Technical / HR)</option>
+                            <option value="OFFERED">Offered / Shortlisted</option>
+                            <option value="HIRED">Hired (Final Selected)</option>
+                            <option value="REJECTED">Rejected</option>
+                          </select>
+                        </div>
+
+                        {/* Delete Stage Button */}
+                        <button
+                          type="button"
+                          disabled={!canModifyPipeline || (formData.pipeline?.stages?.length || 0) <= 1}
+                          onClick={() => handleRemoveStage(idx)}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            cursor: !canModifyPipeline || (formData.pipeline?.stages?.length || 0) <= 1 ? 'not-allowed' : 'pointer',
+                            opacity: !canModifyPipeline || (formData.pipeline?.stages?.length || 0) <= 1 ? 0.3 : 1,
+                            color: 'var(--red)',
+                            padding: '4px',
+                            display: 'grid',
+                            placeItems: 'center'
+                          }}
+                          title="Remove stage"
+                        >
+                          <TrashIcon size={14} />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
+
+                {/* Add New Stage Control */}
+                {canModifyPipeline && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', background: '#f8fafc', padding: '10px 12px', borderRadius: '8px', border: '1px dashed #cbd5e1', alignItems: 'center' }}>
+                    <input
+                      type="text"
+                      placeholder="Add custom stage (e.g. Group Discussion, Aptitude Round)"
+                      value={newStageName}
+                      onChange={(e) => setNewStageName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddStage();
+                        }
+                      }}
+                      style={{ flex: '2 1 180px', padding: '6px 10px', fontSize: '0.85rem' }}
+                    />
+                    <select
+                      value={newStageMappedStatus}
+                      onChange={(e) => setNewStageMappedStatus(e.target.value)}
+                      style={{ flex: '1 1 140px', padding: '6px 8px', fontSize: '0.82rem' }}
+                    >
+                      <option value="UNDER_REVIEW">Maps to Under Review</option>
+                      <option value="ASSESSMENT">Maps to Assessment</option>
+                      <option value="INTERVIEW">Maps to Interview</option>
+                      <option value="OFFERED">Maps to Offered</option>
+                      <option value="HIRED">Maps to Hired</option>
+                      <option value="REJECTED">Maps to Rejected</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={handleAddStage}
+                      disabled={!newStageName.trim()}
+                      style={{ flexShrink: 0, padding: '6px 12px', fontSize: '0.84rem' }}
+                    >
+                      <PlusIcon size={14} /> Add Stage
+                    </button>
+                  </div>
+                )}
+
+                {/* If editing an existing job, allow entering a change note */}
+                {isEdit && (
+                  <div style={{ marginTop: '12px' }}>
+                    <label style={{ fontSize: '0.8rem', color: '#475569', display: 'block', marginBottom: '4px' }}>
+                      Pipeline Revision Audit Note (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Reason for modifying stages (e.g. Added technical evaluation round)"
+                      value={formData.pipelineChangeReason || ''}
+                      onChange={(e) => handleChange('pipelineChangeReason', e.target.value)}
+                      style={{ fontSize: '0.82rem', padding: '6px 10px', width: '100%' }}
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Deadline */}

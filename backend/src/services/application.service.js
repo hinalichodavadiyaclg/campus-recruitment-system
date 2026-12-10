@@ -14,6 +14,7 @@ import {
   dispatchApplicationStatusChangedNotification,
   dispatchApplicationWithdrawnNotification
 } from './notification.service.js';
+import { syncPlacementOnSelection } from './placement.service.js';
 
 const ALLOWED_STATUS_TRANSITIONS = {
   APPLIED: ['UNDER_REVIEW', 'SHORTLISTED', 'REJECTED'],
@@ -145,6 +146,9 @@ export async function submitApplication({ auth, body }) {
     vacancies: job.vacancies,
     compensation: job.compensation,
     selectionProcess: job.selectionProcess,
+    pipelineVersion: job.pipeline?.version || 1,
+    pipelineControl: job.pipelineControl || 'COMPANY',
+    pipelineStages: job.pipeline?.stages || [],
     deadline: job.deadline,
     recruitmentRound
   };
@@ -175,6 +179,8 @@ export async function submitApplication({ auth, body }) {
       companyId: job.companyId,
       recruitmentRound,
       attemptNumber,
+      pipelineVersion: job.pipeline?.version || 1,
+      currentStageId: job.pipeline?.stages?.[0]?.stageId || 'stage_screening',
       status: 'APPLIED',
       jobSnapshot,
       resumeSnapshot,
@@ -558,7 +564,7 @@ export async function updateApplicationStatus({ auth, id, status, note, reviewer
   }
 
   // 1. Verify that the job has an assigned hiring company
-  const job = await Job.findById(application.jobId).select('companyId createdBy');
+  const job = await Job.findById(application.jobId).select('companyId createdBy pipeline');
   const assignedCompanyId = job?.companyId || application.companyId;
   if (!assignedCompanyId) {
     throw new AppError(400, 'NO_ASSIGNED_COMPANY', 'This job posting does not have an assigned hiring company.');
@@ -595,16 +601,7 @@ export async function updateApplicationStatus({ auth, id, status, note, reviewer
     return application;
   }
 
-  // 3. Reject modifications on terminal statuses
-  if (['SELECTED', 'REJECTED', 'WITHDRAWN'].includes(application.status)) {
-    throw new AppError(
-      400,
-      'INVALID_STATUS_TRANSITION',
-      `Applications in terminal status (${application.status}) cannot be modified.`
-    );
-  }
-
-  // 4. Historical attempts cannot be modified
+  // 3. Historical attempts cannot be modified
   const latestAttempt = await Application.findOne({
     jobId: application.jobId,
     studentId: application.studentId,
@@ -616,6 +613,15 @@ export async function updateApplicationStatus({ auth, id, status, note, reviewer
       400,
       'HISTORICAL_ATTEMPT_LOCKED',
       'Historical application attempts cannot be modified. Only the candidate\'s active or latest attempt can be updated.'
+    );
+  }
+
+  // 4. Reject modifications on terminal statuses
+  if (['SELECTED', 'REJECTED', 'WITHDRAWN'].includes(application.status)) {
+    throw new AppError(
+      400,
+      'INVALID_STATUS_TRANSITION',
+      `Applications in terminal status (${application.status}) cannot be modified.`
     );
   }
 
@@ -631,15 +637,35 @@ export async function updateApplicationStatus({ auth, id, status, note, reviewer
 
   const previousStatus = application.status;
   application.status = status;
+
+  let currentStageName = null;
+  if (job?.pipeline?.stages && Array.isArray(job.pipeline.stages)) {
+    const matchingStage = job.pipeline.stages.find((st) => st.mappedStatus === status);
+    if (matchingStage) {
+      application.currentStageId = matchingStage.stageId;
+      currentStageName = matchingStage.name;
+    }
+  }
+
   application.statusHistory.push({
     previousStatus,
     newStatus: status,
+    stageId: application.currentStageId,
+    stageName: currentStageName || undefined,
     changedBy: auth.userId,
     changedAt: new Date(),
     note: note || (reviewerNotes ? `Reviewer: ${reviewerNotes}` : `Application status updated to ${status}`)
   });
 
   await application.save();
+
+  if (status === 'SELECTED') {
+    try {
+      await syncPlacementOnSelection({ application, actorId: auth.userId });
+    } catch (syncErr) {
+      console.error('Failed to auto-sync placement record on selection:', syncErr.message);
+    }
+  }
 
   const jobTitle = application.jobSnapshot?.title;
   dispatchApplicationStatusChangedNotification({ application, previousStatus, newStatus: status, jobTitle }).catch(err => {
@@ -651,6 +677,53 @@ export async function updateApplicationStatus({ auth, id, status, note, reviewer
     .populate('companyId', 'companyName companyId officeAddress website industryType')
     .populate('studentId', 'firstName lastName universityId email mobileNumber branch department cgpa')
     .populate('statusHistory.changedBy', 'email userType');
+}
+
+export async function bulkUpdateApplicationStatus({ auth, applicationIds, status, note, reviewerNotes }) {
+  if (!Array.isArray(applicationIds) || applicationIds.length === 0) {
+    throw new AppError(400, 'APPLICATION_IDS_REQUIRED', 'Please select at least one application.');
+  }
+
+  const updatedIds = [];
+  const failures = [];
+
+  const defaultNoteMap = {
+    UNDER_REVIEW: 'Application moved to Under Review',
+    SHORTLISTED: 'Candidate shortlisted for next stage',
+    ASSESSMENT: 'Application moved to Assessment stage',
+    INTERVIEW: 'Candidate invited to Interview stage',
+    SELECTED: 'Candidate selected for placement',
+    REJECTED: 'Application not moving forward'
+  };
+
+  const resolvedNote = note || defaultNoteMap[status] || `Application status updated to ${status}`;
+
+  for (const appId of applicationIds) {
+    try {
+      const updated = await updateApplicationStatus({
+        auth,
+        id: appId,
+        status,
+        note: resolvedNote,
+        reviewerNotes
+      });
+      updatedIds.push(String(updated._id));
+    } catch (err) {
+      failures.push({
+        id: appId,
+        reason: err.message || 'Failed to update application status.',
+        code: err.code || 'UPDATE_FAILED'
+      });
+    }
+  }
+
+  return {
+    totalRequested: applicationIds.length,
+    successCount: updatedIds.length,
+    failureCount: failures.length,
+    updatedIds,
+    failures
+  };
 }
 
 export async function withdrawApplication({ auth, id, reason }) {

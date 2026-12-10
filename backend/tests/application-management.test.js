@@ -1318,4 +1318,490 @@ test('Application Management Backend Integration Tests', async (t) => {
     const listedJob = jobListRes.body.data.items.find((j) => String(j._id) === String(job._id));
     assert.equal(listedJob.applicationsCount, 1, 'Active candidate count is 1, not inflated by multiple attempts');
   });
+
+  await t.test('Phase 1 — Explicit Start Review & Bulk Status Review Integration Tests', async () => {
+    // 1. Setup Company A and Job A, Company B and Job B
+    const { recruiterSession: recruiterASession, job: jobA } = await setupCompanyJob({
+      jobTitle: 'Phase 1 Cloud Engineer'
+    });
+    const { recruiterSession: recruiterBSession, job: jobB } = await setupCompanyJob({
+      jobTitle: 'Phase 1 Security Analyst'
+    });
+
+    // Create 3 students
+    const { studentSession: student1Session } = await setupStudentEnvironment({
+      cgpa: 8.5,
+      skills: ['React']
+    });
+    const { studentSession: student2Session } = await setupStudentEnvironment({
+      cgpa: 9.0,
+      skills: ['React']
+    });
+    const { studentSession: student3Session } = await setupStudentEnvironment({
+      cgpa: 7.8,
+      skills: ['React']
+    });
+
+    // Student 1 and Student 2 apply to Job A
+    const appRes1 = await request(app)
+      .post('/api/applications')
+      .set('Authorization', `Bearer ${student1Session.token}`)
+      .send({ jobId: jobA._id });
+    assert.equal(appRes1.status, 201);
+    const app1Id = appRes1.body.data._id;
+    assert.equal(appRes1.body.data.status, 'APPLIED');
+
+    const appRes2 = await request(app)
+      .post('/api/applications')
+      .set('Authorization', `Bearer ${student2Session.token}`)
+      .send({ jobId: jobA._id });
+    assert.equal(appRes2.status, 201);
+    const app2Id = appRes2.body.data._id;
+    assert.equal(appRes2.body.data.status, 'APPLIED');
+
+    // Student 3 applies to Job B
+    const appRes3 = await request(app)
+      .post('/api/applications')
+      .set('Authorization', `Bearer ${student3Session.token}`)
+      .send({ jobId: jobB._id });
+    assert.equal(appRes3.status, 201);
+    const app3Id = appRes3.body.data._id;
+
+    // Requirement 1 & 2: Opening application details & viewing/downloading resume NEVER changes status
+    const viewDetailRes = await request(app)
+      .get(`/api/applications/${app1Id}`)
+      .set('Authorization', `Bearer ${recruiterASession.token}`);
+    assert.equal(viewDetailRes.status, 200);
+    assert.equal(viewDetailRes.body.data.status, 'APPLIED', 'Status must remain APPLIED after viewing details');
+
+    const viewResumeRes = await request(app)
+      .get(`/api/applications/${app1Id}/resume`)
+      .set('Authorization', `Bearer ${recruiterASession.token}`);
+    // Regardless of whether file exists or redirects, status must stay APPLIED
+    const checkStatusRes = await Application.findById(app1Id).lean();
+    assert.equal(checkStatusRes.status, 'APPLIED', 'Viewing resume must not mutate application status');
+
+    // Requirement 3: Explicit Start Review changes APPLIED to UNDER_REVIEW
+    const startReviewRes = await request(app)
+      .patch(`/api/applications/${app1Id}/status`)
+      .set('Authorization', `Bearer ${recruiterASession.token}`)
+      .send({ status: 'UNDER_REVIEW', note: 'Explicit review started by Company A' });
+    assert.equal(startReviewRes.status, 200);
+    assert.equal(startReviewRes.body.data.status, 'UNDER_REVIEW');
+
+    // Requirement 6: statusHistory contains accurate transition entry
+    const updatedApp1 = await Application.findById(app1Id).lean();
+    assert.equal(updatedApp1.status, 'UNDER_REVIEW');
+    const lastHistory = updatedApp1.statusHistory[updatedApp1.statusHistory.length - 1];
+    assert.equal(lastHistory.previousStatus, 'APPLIED');
+    assert.equal(lastHistory.newStatus, 'UNDER_REVIEW');
+    assert.equal(String(lastHistory.changedBy), String(recruiterASession.user._id));
+    assert.equal(lastHistory.note, 'Explicit review started by Company A');
+
+    // Requirement 4: Start Review cannot be repeated
+    const repeatReviewRes = await request(app)
+      .patch(`/api/applications/${app1Id}/status`)
+      .set('Authorization', `Bearer ${recruiterASession.token}`)
+      .send({ status: 'UNDER_REVIEW' });
+    // Returns existing application without redundant duplicate transition
+    assert.equal(repeatReviewRes.status, 200);
+    assert.equal(repeatReviewRes.body.data.status, 'UNDER_REVIEW');
+
+    // Requirement 5: Start Review unavailable for terminal status
+    await Application.updateOne({ _id: app1Id }, { $set: { status: 'REJECTED' } });
+    const terminalReviewRes = await request(app)
+      .patch(`/api/applications/${app1Id}/status`)
+      .set('Authorization', `Bearer ${recruiterASession.token}`)
+      .send({ status: 'UNDER_REVIEW' });
+    assert.equal(terminalReviewRes.status, 400);
+
+    // Requirement 8: Bulk Start Review updates multiple valid APPLIED applications
+    // Reset app1 to APPLIED for clean testing, app2 is already in APPLIED
+    await Application.updateOne({ _id: app1Id }, { $set: { status: 'APPLIED' } });
+
+    const bulkRes = await request(app)
+      .patch('/api/applications/bulk-status')
+      .set('Authorization', `Bearer ${recruiterASession.token}`)
+      .send({
+        applicationIds: [app1Id, app2Id],
+        status: 'UNDER_REVIEW',
+        note: 'Bulk moving candidates to Under Review'
+      });
+    assert.equal(bulkRes.status, 200);
+    assert.equal(bulkRes.body.data.totalRequested, 2);
+    assert.equal(bulkRes.body.data.successCount, 2);
+    assert.equal(bulkRes.body.data.failureCount, 0);
+    assert.deepEqual(bulkRes.body.data.updatedIds.sort(), [String(app1Id), String(app2Id)].sort());
+
+    const verifiedApp1 = await Application.findById(app1Id).lean();
+    const verifiedApp2 = await Application.findById(app2Id).lean();
+    assert.equal(verifiedApp1.status, 'UNDER_REVIEW');
+    assert.equal(verifiedApp2.status, 'UNDER_REVIEW');
+
+    // Requirement 9 & 10: Bulk review reports invalid applications individually and blocks unauthorized companies
+    // Recruiter A attempts bulk review on:
+    // - app3Id (Belongs to Company B -> unauthorized)
+    // - non-existent ObjectId
+    const fakeId = '507f1f77bcf86cd799439011';
+    const unauthorizedBulkRes = await request(app)
+      .patch('/api/applications/bulk-status')
+      .set('Authorization', `Bearer ${recruiterASession.token}`)
+      .send({
+        applicationIds: [app3Id, fakeId],
+        status: 'UNDER_REVIEW'
+      });
+    assert.equal(unauthorizedBulkRes.status, 200);
+    assert.equal(unauthorizedBulkRes.body.data.totalRequested, 2);
+    assert.equal(unauthorizedBulkRes.body.data.successCount, 0);
+    assert.equal(unauthorizedBulkRes.body.data.failureCount, 2);
+    assert.equal(unauthorizedBulkRes.body.data.failures.length, 2);
+
+    const compBFailure = unauthorizedBulkRes.body.data.failures.find((f) => String(f.id) === String(app3Id));
+    assert.ok(compBFailure, 'Application belonging to Company B must be reported in failures');
+    assert.ok(compBFailure.reason.includes('another company'), 'Failure reason explains unauthorized company access');
+
+    // Verify Company B's application was NOT modified by Company A
+    const untouchedApp3 = await Application.findById(app3Id).lean();
+    assert.equal(untouchedApp3.status, 'APPLIED', 'Company B application must remain untouched');
+
+    // Requirement: Contextual Bulk Recruitment Actions across stages
+    // Reset status of app1 and app2 to UNDER_REVIEW
+    await Application.updateOne({ _id: app1Id }, { $set: { status: 'UNDER_REVIEW' } });
+    await Application.updateOne({ _id: app2Id }, { $set: { status: 'UNDER_REVIEW' } });
+
+    // 1. Bulk Shortlist candidates currently UNDER_REVIEW
+    const bulkShortlistRes = await request(app)
+      .patch('/api/applications/bulk-status')
+      .set('Authorization', `Bearer ${recruiterASession.token}`)
+      .send({
+        applicationIds: [app1Id],
+        status: 'SHORTLISTED',
+        note: 'Shortlisted based on screening'
+      });
+    assert.equal(bulkShortlistRes.status, 200);
+    assert.equal(bulkShortlistRes.body.data.successCount, 1);
+    const updatedApp1Shortlisted = await Application.findById(app1Id).lean();
+    assert.equal(updatedApp1Shortlisted.status, 'SHORTLISTED');
+
+    // Requirement 6: Non-selected candidates (app2) are NEVER automatically rejected during bulk shortlisting
+    const untouchedApp2 = await Application.findById(app2Id).lean();
+    assert.equal(untouchedApp2.status, 'UNDER_REVIEW', 'Non-selected candidates must remain in current stage and never be auto-rejected');
+
+    // 2. Mixed-status selection test:
+    // Batch contains app1 (SHORTLISTED) and app2 (UNDER_REVIEW).
+    // Target: ASSESSMENT
+    // Both UNDER_REVIEW and SHORTLISTED allow transition to ASSESSMENT
+    const bulkAssessmentRes = await request(app)
+      .patch('/api/applications/bulk-status')
+      .set('Authorization', `Bearer ${recruiterASession.token}`)
+      .send({
+        applicationIds: [app1Id, app2Id],
+        status: 'ASSESSMENT',
+        note: 'Invited to Technical Assessment'
+      });
+    assert.equal(bulkAssessmentRes.status, 200);
+    assert.equal(bulkAssessmentRes.body.data.successCount, 2);
+    assert.equal(bulkAssessmentRes.body.data.failureCount, 0);
+
+    // 3. Move to Interview from ASSESSMENT
+    const bulkInterviewRes = await request(app)
+      .patch('/api/applications/bulk-status')
+      .set('Authorization', `Bearer ${recruiterASession.token}`)
+      .send({
+        applicationIds: [app1Id, app2Id],
+        status: 'INTERVIEW',
+        note: 'Cleared assessment, invited to interview'
+      });
+    assert.equal(bulkInterviewRes.status, 200);
+    assert.equal(bulkInterviewRes.body.data.successCount, 2);
+
+    // 4. Incompatible transition handling in mixed selection:
+    // app1 is in INTERVIEW, create app4 in APPLIED
+    const student4Session = await setupStudentEnvironment({ cgpa: 8.0, skills: ['React'] });
+    const app4Res = await request(app)
+      .post('/api/applications')
+      .set('Authorization', `Bearer ${student4Session.studentSession.token}`)
+      .send({ jobId: jobA._id });
+    assert.equal(app4Res.status, 201);
+    const app4Id = app4Res.body.data._id;
+    assert.equal(app4Res.body.data.status, 'APPLIED');
+
+    // Attempting bulk SELECT on app1 (INTERVIEW -> valid) and app4 (APPLIED -> invalid)
+    const mixedInvalidBulkRes = await request(app)
+      .patch('/api/applications/bulk-status')
+      .set('Authorization', `Bearer ${recruiterASession.token}`)
+      .send({
+        applicationIds: [app1Id, app4Id],
+        status: 'SELECTED',
+        note: 'Final selection'
+      });
+    assert.equal(mixedInvalidBulkRes.status, 200);
+    assert.equal(mixedInvalidBulkRes.body.data.totalRequested, 2);
+    assert.equal(mixedInvalidBulkRes.body.data.successCount, 1, 'Eligible candidate transitioned');
+    assert.equal(mixedInvalidBulkRes.body.data.failureCount, 1, 'Ineligible candidate reported in failures');
+
+    const app4Failure = mixedInvalidBulkRes.body.data.failures.find((f) => String(f.id) === String(app4Id));
+    assert.ok(app4Failure);
+    assert.ok(app4Failure.reason.includes('Cannot transition application from APPLIED to SELECTED'));
+
+    const finalApp1 = await Application.findById(app1Id).lean();
+    assert.equal(finalApp1.status, 'SELECTED');
+    const finalApp4 = await Application.findById(app4Id).lean();
+    assert.equal(finalApp4.status, 'APPLIED', 'Failed item status remains unchanged');
+
+    // 5. Bulk Reject on app2 (INTERVIEW)
+    const bulkRejectRes = await request(app)
+      .patch('/api/applications/bulk-status')
+      .set('Authorization', `Bearer ${recruiterASession.token}`)
+      .send({
+        applicationIds: [app2Id],
+        status: 'REJECTED',
+        note: 'Candidate not selected'
+      });
+    assert.equal(bulkRejectRes.status, 200);
+    assert.equal(bulkRejectRes.body.data.successCount, 1);
+    const finalApp2 = await Application.findById(app2Id).lean();
+    assert.equal(finalApp2.status, 'REJECTED');
+
+    // 6. Concurrency: Concurrent bulk operations
+    const [c1, c2] = await Promise.all([
+      request(app)
+        .patch('/api/applications/bulk-status')
+        .set('Authorization', `Bearer ${recruiterASession.token}`)
+        .send({ applicationIds: [app4Id], status: 'UNDER_REVIEW' }),
+      request(app)
+        .patch('/api/applications/bulk-status')
+        .set('Authorization', `Bearer ${recruiterASession.token}`)
+        .send({ applicationIds: [app4Id], status: 'UNDER_REVIEW' })
+    ]);
+    assert.ok([200].includes(c1.status));
+    assert.ok([200].includes(c2.status));
+
+    // 7. Verify All Agreed Application Transitions & Pipeline Skipping
+    // Test direct APPLIED -> SHORTLISTED
+    const { studentSession: sDirectShortlist } = await setupStudentEnvironment({ cgpa: 8.2, skills: ['Node.js'] });
+    const appDirectShortlistRes = await request(app)
+      .post('/api/applications')
+      .set('Authorization', `Bearer ${sDirectShortlist.token}`)
+      .send({ jobId: jobA._id });
+    assert.equal(appDirectShortlistRes.status, 201);
+    const appDirectShortlistId = appDirectShortlistRes.body.data._id;
+
+    const resDirectShortlist = await request(app)
+      .patch('/api/applications/bulk-status')
+      .set('Authorization', `Bearer ${recruiterASession.token}`)
+      .send({ applicationIds: [appDirectShortlistId], status: 'SHORTLISTED', note: 'Direct Shortlist from Applied' });
+    assert.equal(resDirectShortlist.status, 200);
+    assert.equal(resDirectShortlist.body.data.successCount, 1);
+    const checkDirectShortlist = await Application.findById(appDirectShortlistId).lean();
+    assert.equal(checkDirectShortlist.status, 'SHORTLISTED');
+
+    // Test UNDER_REVIEW -> INTERVIEW (Skipping assessment as pipeline does not require it)
+    const { studentSession: sSkipAssessment } = await setupStudentEnvironment({ cgpa: 8.7, skills: ['Node.js'] });
+    const appSkipAssessmentRes = await request(app)
+      .post('/api/applications')
+      .set('Authorization', `Bearer ${sSkipAssessment.token}`)
+      .send({ jobId: jobA._id });
+    const appSkipAssessmentId = appSkipAssessmentRes.body.data._id;
+    await Application.updateOne({ _id: appSkipAssessmentId }, { $set: { status: 'UNDER_REVIEW' } });
+
+    const resSkipAssessment = await request(app)
+      .patch('/api/applications/bulk-status')
+      .set('Authorization', `Bearer ${recruiterASession.token}`)
+      .send({ applicationIds: [appSkipAssessmentId], status: 'INTERVIEW', note: 'Moved directly to interview, assessment skipped' });
+    assert.equal(resSkipAssessment.status, 200);
+    assert.equal(resSkipAssessment.body.data.successCount, 1);
+    const checkSkipAssessment = await Application.findById(appSkipAssessmentId).lean();
+    assert.equal(checkSkipAssessment.status, 'INTERVIEW');
+
+    // Test SHORTLISTED -> SELECTED (Direct selection without assessment/interview)
+    const resShortlistToSelect = await request(app)
+      .patch('/api/applications/bulk-status')
+      .set('Authorization', `Bearer ${recruiterASession.token}`)
+      .send({ applicationIds: [appDirectShortlistId], status: 'SELECTED', note: 'Selected candidate from shortlist' });
+    assert.equal(resShortlistToSelect.status, 200);
+    assert.equal(resShortlistToSelect.body.data.successCount, 1);
+    const checkShortlistToSelect = await Application.findById(appDirectShortlistId).lean();
+    assert.equal(checkShortlistToSelect.status, 'SELECTED');
+
+    // Test Terminal Protection: cannot modify a SELECTED candidate
+    const resTerminalBlocked = await request(app)
+      .patch('/api/applications/bulk-status')
+      .set('Authorization', `Bearer ${recruiterASession.token}`)
+      .send({ applicationIds: [appDirectShortlistId], status: 'REJECTED' });
+    assert.equal(resTerminalBlocked.status, 200);
+    assert.equal(resTerminalBlocked.body.data.failureCount, 1);
+    assert.ok(resTerminalBlocked.body.data.failures[0].reason.includes('terminal status'));
+  });
+
+  await t.test('Phase 3 — Recruitment Pipeline Builder, Governance & Attempt Consolidation', async () => {
+    const adminSession = await createAuthenticatedSession(ROLE_IDS.SUPER_ADMIN, 'PLACEMENT');
+    const { recruiterSession: companySession, company } = await setupCompanyJob({ jobTitle: 'Base Pipeline Job' });
+    const { studentSession, studentDoc: student } = await setupStudentEnvironment({ cgpa: 9.0, skills: ['Node.js'] });
+
+    // 1. Create a job with custom recruitment pipeline stages
+    const customStages = [
+      { name: 'Initial Screening', mappedStatus: 'UNDER_REVIEW', order: 1 },
+      { name: 'Technical Assessment', mappedStatus: 'ASSESSMENT', order: 2 },
+      { name: 'System Design Interview', mappedStatus: 'INTERVIEW', order: 3 },
+      { name: 'HR & Culture Round', mappedStatus: 'INTERVIEW', order: 4 },
+      { name: 'Final Placement Offer', mappedStatus: 'SELECTED', order: 5 }
+    ];
+
+    const createJobRes = await request(app)
+      .post('/api/jobs')
+      .set('Authorization', `Bearer ${adminSession.token}`)
+      .send({
+        title: 'Senior Systems Engineer',
+        description: 'Engineering role with multi-tier evaluation pipeline.',
+        companyId: company._id,
+        jobType: 'FULL_TIME',
+        workMode: 'REMOTE',
+        vacancies: 3,
+        deadline: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
+        status: 'OPEN',
+        pipelineControl: 'UNIVERSITY',
+        companyCanModifyPipeline: false,
+        pipeline: { stages: customStages },
+        eligibilityMode: 'ALL_STUDENTS',
+        eligibilityCriteria: { minCgpa: 6.0 }
+      });
+
+    assert.equal(createJobRes.status, 201);
+    const createdJob = createJobRes.body.data;
+    assert.equal(createdJob.pipelineControl, 'UNIVERSITY');
+    assert.equal(createdJob.pipeline.stages.length, 5);
+    assert.equal(createdJob.pipeline.version, 1);
+    assert.equal(createdJob.selectionProcess.length, 5);
+    assert.equal(createdJob.selectionProcess[2], 'System Design Interview');
+
+    // 2. Governance check: Company cannot modify university pipeline when companyCanModifyPipeline is false
+    const companyUnauthorizedUpdateRes = await request(app)
+      .put(`/api/jobs/${createdJob._id}`)
+      .set('Authorization', `Bearer ${companySession.token}`)
+      .send({
+        pipeline: {
+          stages: [
+            { name: 'Fast-Track Interview', mappedStatus: 'INTERVIEW', order: 1 }
+          ]
+        }
+      });
+    assert.equal(companyUnauthorizedUpdateRes.status, 403);
+    assert.equal(companyUnauthorizedUpdateRes.body.error.code, 'FORBIDDEN');
+
+    // 3. Admin grants permission to modify pipeline
+    const adminGrantRes = await request(app)
+      .put(`/api/jobs/${createdJob._id}`)
+      .set('Authorization', `Bearer ${adminSession.token}`)
+      .send({ companyCanModifyPipeline: true });
+    assert.equal(adminGrantRes.status, 200);
+
+    // 4. Student submits application attempt 1
+    const appAttempt1Res = await request(app)
+      .post('/api/applications')
+      .set('Authorization', `Bearer ${studentSession.token}`)
+      .send({ jobId: createdJob._id });
+    assert.equal(appAttempt1Res.status, 201);
+    const app1Id = appAttempt1Res.body.data._id;
+    assert.equal(appAttempt1Res.body.data.attemptNumber, 1);
+    assert.equal(appAttempt1Res.body.data.jobSnapshot.pipelineStages.length, 5);
+
+    // 5. Update pipeline now that application exists -> Pipeline Versioning check
+    const updatedStages = [
+      ...customStages,
+      { name: 'Leadership Evaluation', mappedStatus: 'INTERVIEW', order: 6 }
+    ];
+
+    const pipelineVersionUpdateRes = await request(app)
+      .put(`/api/jobs/${createdJob._id}`)
+      .set('Authorization', `Bearer ${companySession.token}`)
+      .send({
+        pipeline: { stages: updatedStages },
+        pipelineChangeReason: 'Added leadership evaluation stage'
+      });
+    assert.equal(pipelineVersionUpdateRes.status, 200);
+    const versionedJob = pipelineVersionUpdateRes.body.data;
+    assert.equal(versionedJob.pipeline.version, 2);
+    assert.equal(versionedJob.pipeline.stages.length, 6);
+    assert.equal(versionedJob.pipelineHistory.length, 1);
+    assert.equal(versionedJob.pipelineHistory[0].version, 1);
+    assert.equal(versionedJob.pipelineHistory[0].stages.length, 5);
+
+    // 6. Recruiter updates candidate stage: APPLIED -> UNDER_REVIEW -> INTERVIEW
+    await request(app)
+      .patch(`/api/applications/${app1Id}/status`)
+      .set('Authorization', `Bearer ${companySession.token}`)
+      .send({ status: 'UNDER_REVIEW', note: 'Explicit review started' });
+
+    const updateStageRes = await request(app)
+      .patch(`/api/applications/${app1Id}/status`)
+      .set('Authorization', `Bearer ${companySession.token}`)
+      .send({
+        status: 'INTERVIEW',
+        note: 'Candidate invited to System Design Interview'
+      });
+    assert.equal(updateStageRes.status, 200);
+    assert.equal(updateStageRes.body.data.status, 'INTERVIEW');
+    assert.ok(updateStageRes.body.data.currentStageId);
+
+    // 7. Student withdraws attempt 1
+    const withdrawRes = await request(app)
+      .post(`/api/applications/${app1Id}/withdraw`)
+      .set('Authorization', `Bearer ${studentSession.token}`)
+      .send({ reason: 'Preparing more for the interview' });
+    assert.equal(withdrawRes.status, 200);
+    assert.equal(withdrawRes.body.data.status, 'WITHDRAWN');
+
+    // 8. Student submits attempt 2
+    const appAttempt2Res = await request(app)
+      .post('/api/applications')
+      .set('Authorization', `Bearer ${studentSession.token}`)
+      .send({ jobId: createdJob._id });
+    assert.equal(appAttempt2Res.status, 201);
+    const app2Id = appAttempt2Res.body.data._id;
+    assert.equal(appAttempt2Res.body.data.attemptNumber, 2);
+
+    // 9. Consolidated listing verification:
+    // Student listApplications returns 1 consolidated entry for this job/round
+    const studentListRes = await request(app)
+      .get('/api/applications')
+      .set('Authorization', `Bearer ${studentSession.token}`);
+    assert.equal(studentListRes.status, 200);
+    const studentApps = studentListRes.body.data.items;
+    const consolidatedStudentApp = studentApps.find((a) => String(a.jobId?._id || a.jobId) === String(createdJob._id));
+    assert.ok(consolidatedStudentApp);
+    assert.equal(consolidatedStudentApp.totalAttempts, 2);
+    assert.equal(consolidatedStudentApp._id, app2Id); // Latest attempt ID
+    assert.equal(consolidatedStudentApp.status, 'APPLIED'); // Latest attempt status
+
+    // Recruiter listApplications returns 1 consolidated candidate entry
+    const recruiterListRes = await request(app)
+      .get('/api/applications')
+      .set('Authorization', `Bearer ${companySession.token}`)
+      .query({ search: 'Systems Engineer' });
+    assert.equal(recruiterListRes.status, 200);
+    const recruiterApps = recruiterListRes.body.data.items;
+    const consolidatedRecruiterApp = recruiterApps.find((a) => String(a.jobId?._id || a.jobId) === String(createdJob._id));
+    assert.ok(consolidatedRecruiterApp);
+    assert.equal(consolidatedRecruiterApp.totalAttempts, 2);
+    assert.equal(consolidatedRecruiterApp._id, app2Id);
+
+    // 10. getApplicationById returns complete attempt history in descending order
+    const getAppRes = await request(app)
+      .get(`/api/applications/${app2Id}`)
+      .set('Authorization', `Bearer ${studentSession.token}`);
+    assert.equal(getAppRes.status, 200);
+    assert.equal(getAppRes.body.data.totalAttempts, 2);
+    assert.equal(getAppRes.body.data.attemptHistory.length, 2);
+    assert.equal(getAppRes.body.data.attemptHistory[0].attemptNumber, 2);
+    assert.equal(getAppRes.body.data.attemptHistory[1].attemptNumber, 1);
+
+    // 11. Historical attempt is locked and cannot be modified
+    const modifyHistoricalRes = await request(app)
+      .patch(`/api/applications/${app1Id}/status`)
+      .set('Authorization', `Bearer ${companySession.token}`)
+      .send({ status: 'SELECTED' });
+    assert.equal(modifyHistoricalRes.status, 400);
+    assert.equal(modifyHistoricalRes.body.error.code, 'HISTORICAL_ATTEMPT_LOCKED');
+  });
 });

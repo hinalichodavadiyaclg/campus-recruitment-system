@@ -532,6 +532,12 @@ export const ChevronDownIcon = createIcon(
   </>
 );
 
+export const ChevronUpIcon = createIcon(
+  <>
+    <polyline points="18 15 12 9 6 15" />
+  </>
+);
+
 export function GithubIcon({ size = 18, color = 'currentColor', className = '', style = {}, ...props }) {
   return (
     <svg

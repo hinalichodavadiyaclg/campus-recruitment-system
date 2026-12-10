@@ -80,5 +80,16 @@ export const applicationService = {
     apiRequest(`/api/applications/${id}/withdraw`, {
       method: 'POST',
       body: JSON.stringify({ reason })
+    }),
+
+  /**
+   * Bulk update status for multiple applications (e.g. Bulk Start Review)
+   * @param {string[]} applicationIds - Array of application IDs
+   * @param {Object} payload - { status, note, reviewerNotes }
+   */
+  bulkUpdateStatus: (applicationIds, { status, note, reviewerNotes } = {}) =>
+    apiRequest('/api/applications/bulk-status', {
+      method: 'PATCH',
+      body: JSON.stringify({ applicationIds, status, note, reviewerNotes })
     })
 };

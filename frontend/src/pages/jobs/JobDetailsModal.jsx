@@ -357,18 +357,78 @@ export function JobDetailsModal({
           </div>
         </section>
 
-        {/* Selection Process */}
-        {job.selectionProcess && job.selectionProcess.length > 0 && (
+        {/* Selection Process & Recruitment Pipeline */}
+        {((job.pipeline?.stages && job.pipeline.stages.length > 0) || (job.selectionProcess && job.selectionProcess.length > 0)) && (
           <section className="job-details-section" style={{ marginTop: '24px' }}>
-            <h3 className="section-heading">Selection Process</h3>
-            <ol className="selection-steps-list">
-              {job.selectionProcess.map((step, idx) => (
-                <li key={idx} className="selection-step-item">
-                  <span className="step-number">{idx + 1}</span>
-                  <span className="step-name">{step}</span>
-                </li>
-              ))}
-            </ol>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 className="section-heading" style={{ margin: 0 }}>Recruitment Pipeline & Selection Stages</h3>
+              {job.pipelineControl && (
+                <span className={`badge ${job.pipelineControl === 'COMPANY' ? 'info' : 'success'}`} style={{ fontSize: '0.75rem' }}>
+                  {job.pipelineControl === 'COMPANY' ? 'Company Configured' : 'University Governed'}
+                </span>
+              )}
+            </div>
+
+            {job.pipeline?.stages?.length > 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {job.pipeline.stages.map((stage, idx) => (
+                  <div
+                    key={stage.stageId || idx}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '10px 14px',
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '8px'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span
+                        style={{
+                          background: 'var(--navy)',
+                          color: '#ffffff',
+                          width: '24px',
+                          height: '24px',
+                          borderRadius: '50%',
+                          display: 'grid',
+                          placeItems: 'center',
+                          fontSize: '0.75rem',
+                          fontWeight: 'bold'
+                        }}
+                      >
+                        {idx + 1}
+                      </span>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--ink)' }}>
+                          {stage.name}
+                        </div>
+                        {stage.description && (
+                          <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                            {stage.description}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    {stage.mappedStatus && (
+                      <span className="badge neutral" style={{ fontSize: '0.75rem', textTransform: 'capitalize' }}>
+                        {stage.mappedStatus.replace('_', ' ').toLowerCase()}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <ol className="selection-steps-list">
+                {job.selectionProcess.map((step, idx) => (
+                  <li key={idx} className="selection-step-item">
+                    <span className="step-number">{idx + 1}</span>
+                    <span className="step-name">{step}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
           </section>
         )}
 

@@ -3,6 +3,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { studentService } from '../../services/student.service.js';
 import { jobService } from '../../services/job.service.js';
 import { applicationService } from '../../services/application.service.js';
+import { placementService } from '../../services/placement.service.js';
 import { notificationService } from '../../services/notification.service.js';
 import { formatTimeAgo } from '../../utils/time-helpers.js';
 import { PortalLayout } from '../../components/layout/PortalLayout.jsx';
@@ -72,7 +73,7 @@ export function StudentDashboard() {
           studentService.getMyProfile(),
           canReadJobs ? jobService.listJobs({ limit: 5 }) : Promise.resolve({ jobs: [], total: 0 }),
           canReadApps ? applicationService.listApplications({ limit: 50 }) : Promise.resolve({ items: [], total: 0 }),
-          canReadApps ? applicationService.listApplications({ status: 'SELECTED', limit: 1 }) : Promise.resolve({ items: [], total: 0 }),
+          placementService.listPlacements({ limit: 10 }),
           canReadApps ? applicationService.listApplications({ status: 'INTERVIEW', limit: 10 }) : Promise.resolve({ items: [], total: 0 }),
           notificationService.getNotifications({ limit: 5 })
         ]);
@@ -95,11 +96,10 @@ export function StudentDashboard() {
           } else {
             setApplicationsCount(0);
           }
-          if (canReadApps && placedRes.status === 'fulfilled') {
-            setOffersCount(placedRes.value?.total ?? 0);
-          } else if (canReadApps && appsRes.status === 'fulfilled') {
-            const offers = (appsRes.value?.items || []).filter((a) => a.status === 'SELECTED').length;
-            setOffersCount(offers);
+          if (placedRes.status === 'fulfilled' && placedRes.value) {
+            const pList = placedRes.value.items || [];
+            const offers = pList.filter((p) => ['OFFERED', 'ACCEPTED', 'JOINED'].includes(p.status)).length;
+            setOffersCount(offers || placedRes.value.total || 0);
           } else {
             setOffersCount(0);
           }
@@ -396,7 +396,7 @@ export function StudentDashboard() {
 
             {/* Card 4: Offers */}
             {has('APPLICATION_READ') && (
-              <a href="#/placements" className="student-metric-card" title="Received Job Offers">
+              <a href="#/my-offers" className="student-metric-card" title="Received Job Offers">
                 <div className="student-metric-left">
                   <div className="student-metric-icon-box orange">
                     <TrophyIcon size={22} color="#d97706" />

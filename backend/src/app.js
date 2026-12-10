@@ -19,6 +19,8 @@ import { departmentRoutes } from './routes/department.routes.js';
 import { courseRoutes } from './routes/course.routes.js';
 import { jobRoutes } from './routes/job.routes.js';
 import { applicationRoutes } from './routes/application.routes.js';
+import { interviewRoutes } from './routes/interview.routes.js';
+import { placementRoutes } from './routes/placement.routes.js';
 import { workshopRouter } from './routes/workshop.routes.js';
 import { notificationRoutes } from './routes/notification.routes.js';
 import { AppError } from './utils/app-error.js';
@@ -80,6 +82,8 @@ export function createApp() {
   app.use('/api/courses', courseRoutes);
   app.use('/api/jobs', jobRoutes);
   app.use('/api/applications', applicationRoutes);
+  app.use('/api/interviews', interviewRoutes);
+  app.use('/api/placements', placementRoutes);
   app.use('/api/workshops', workshopRouter);
   app.use('/api/notifications', notificationRoutes);
   app.use(notFoundHandler);
