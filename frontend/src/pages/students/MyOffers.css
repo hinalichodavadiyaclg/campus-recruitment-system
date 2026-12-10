@@ -1,0 +1,232 @@
+/* ==========================================================================
+   Student My Offers Page Stylesheet
+   Modern, responsive card-based layout for student offer workflow
+   ========================================================================== */
+
+.my-offers-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 24px;
+}
+
+.my-offer-card {
+  background: #ffffff;
+  border: 1px solid var(--line, #dbe4ed);
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  margin-bottom: 20px;
+  overflow: hidden;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.my-offer-card:hover {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);
+}
+
+.my-offer-card.status-offered {
+  border-left: 5px solid #8b5cf6;
+}
+
+.my-offer-card.status-accepted {
+  border-left: 5px solid #16a34a;
+}
+
+.my-offer-card.status-joined {
+  border-left: 5px solid #0d9488;
+  background: linear-gradient(180deg, #f0fdfa 0%, #ffffff 60%);
+}
+
+.my-offer-card.status-declined {
+  border-left: 5px solid #64748b;
+  opacity: 0.92;
+}
+
+.my-offer-card.status-revoked {
+  border-left: 5px solid #ef4444;
+}
+
+.my-offer-card.status-selected {
+  border-left: 5px solid #0284c7;
+}
+
+.offer-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid #f1f5f9;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.offer-company-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.offer-company-name {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--ink, #172033);
+}
+
+.offer-job-title {
+  font-size: 0.92rem;
+  color: var(--muted, #66758a);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.offer-status-badge-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.offer-card-body {
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.offer-highlights-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 16px 20px;
+}
+
+.highlight-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.highlight-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted, #66758a);
+}
+
+.highlight-val {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ink, #172033);
+}
+
+.highlight-val.salary-highlight {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: #15803d;
+}
+
+.offer-terms-section {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 14px 18px;
+}
+
+.offer-terms-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--muted, #66758a);
+  margin-bottom: 6px;
+}
+
+.offer-terms-text {
+  font-size: 0.86rem;
+  color: #334155;
+  line-height: 1.5;
+  margin: 0;
+  white-space: pre-line;
+}
+
+/* Response Banners */
+.offer-action-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 20px;
+  border-radius: 8px;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.offer-action-banner.pending-action {
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+}
+
+.offer-action-banner.accepted-state {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+}
+
+.offer-action-banner.joined-state {
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+}
+
+.offer-action-banner.declined-state {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.offer-action-banner.revoked-state {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+}
+
+.banner-desc {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.88rem;
+  color: #334155;
+}
+
+.banner-desc strong {
+  color: var(--ink, #172033);
+}
+
+.banner-buttons {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+@media (max-width: 900px) {
+  .my-offers-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .offer-highlights-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .my-offers-summary-grid {
+    grid-template-columns: 1fr;
+  }
+  .offer-card-top {
+    flex-direction: column;
+  }
+  .offer-highlights-grid {
+    grid-template-columns: 1fr;
+  }
+  .offer-action-banner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
