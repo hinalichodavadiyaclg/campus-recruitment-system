@@ -49,6 +49,8 @@ import { SessionsListPage } from '../pages/sessions/SessionsListPage.jsx';
 import { ExcelImportPage } from '../pages/imports/ExcelImportPage.jsx';
 import { JobPostingsPage } from '../pages/jobs/JobPostingsPage.jsx';
 import { ApplicationsPage } from '../pages/applications/ApplicationsPage.jsx';
+import { PlacementsPage } from '../pages/placements/PlacementsPage.jsx';
+import { MyOffersPage } from '../pages/students/MyOffersPage.jsx';
 import { NotificationsPage } from '../pages/notifications/NotificationsPage.jsx';
 import { NotFoundModulePage } from '../pages/common/NotFoundModulePage.jsx';
 
@@ -95,6 +97,7 @@ export function AppRoutes() {
   const isPublicProfileRoute = parts[0] === 'student-profile' || (parts[0] === 'students' && parts[2] === 'public');
   const verifyRouteInfo = parseCertificateVerificationRoute(pathname);
   const isPublic = PUBLIC_ROUTES.includes(pathname) || isPublicProfileRoute || verifyRouteInfo.isVerifyRoute;
+  const isStudent = user?.userType === 'STUDENT' || role?.id === 'ROLE_STUDENT' || user?.roleId === 'ROLE_STUDENT';
 
   // Render public shareable profile route immediately if requested
   if (isPublicProfileRoute) {
@@ -268,7 +271,19 @@ export function AppRoutes() {
   }
 
   if (parts[0] === 'placements') {
-    return <NotFoundModulePage title="Placements" path="/placements" />;
+    if (isStudent) {
+      window.location.hash = '#/my-offers';
+      return <MyOffersPage />;
+    }
+    return has('APPLICATION_READ') ? <PlacementsPage /> : <NotFoundModulePage title="Placements" path="/placements" />;
+  }
+
+  if (parts[0] === 'my-offers' || parts[0] === 'offers') {
+    if (!isStudent) {
+      window.location.hash = '#/placements';
+      return has('APPLICATION_READ') ? <PlacementsPage /> : <NotFoundModulePage title="Placements" path="/placements" />;
+    }
+    return <MyOffersPage />;
   }
 
   if (parts[0] === 'certificates' || parts[0] === 'my-certificates') {

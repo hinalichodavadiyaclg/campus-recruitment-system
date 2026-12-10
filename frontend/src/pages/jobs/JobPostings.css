@@ -2799,3 +2799,218 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   RECRUITMENT PIPELINE BUILDER & PREVIEW STYLES
+   ========================================================================== */
+.pipeline-builder-card {
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 20px;
+}
+
+.pipeline-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.pipeline-header h4 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--navy);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pipeline-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pipeline-alert {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 0.84rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.pipeline-stages-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.pipeline-stage-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.pipeline-stage-item:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.stage-order-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--navy);
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.stage-name-input {
+  flex: 1;
+  min-width: 140px;
+  height: 34px !important;
+  font-size: 0.88rem !important;
+  padding: 0 10px !important;
+  border-radius: 6px !important;
+  border: 1px solid var(--line) !important;
+}
+
+.stage-name-input:focus {
+  border-color: var(--teal) !important;
+  outline: none;
+}
+
+.stage-status-select {
+  width: 170px;
+  height: 34px;
+  font-size: 0.82rem;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background-color: #f1f5f9;
+  color: var(--navy);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.stage-action-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 4px 6px;
+  color: var(--muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.stage-action-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: var(--navy);
+  border-color: var(--line);
+}
+
+.stage-action-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.stage-action-btn.delete:hover:not(:disabled) {
+  background: #fee2e2;
+  color: var(--red);
+  border-color: #fca5a5;
+}
+
+.pipeline-add-form {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.pipeline-preview-wrap {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.pipeline-preview-title {
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--muted);
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.pipeline-stepper-track {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px 2px;
+}
+
+.pipeline-step-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: #e2e8f0;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
+.pipeline-step-node.initial {
+  background: #e0f2fe;
+  color: #0369a1;
+  border-color: #bae6fd;
+}
+
+.pipeline-step-node.active {
+  background: #f0fdf4;
+  color: #15803d;
+  border-color: #bbf7d0;
+}
+
+.pipeline-step-node.terminal {
+  background: #f1f5f9;
+  color: #64748b;
+  border-color: #e2e8f0;
+}
+
+.pipeline-step-arrow {
+  color: #94a3b8;
+  font-size: 0.85rem;
+  flex-shrink: 0;
+}

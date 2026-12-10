@@ -40,11 +40,13 @@ export function ApplicationDetailsModal({
   application,
   onUpdateStatusClick,
   onWithdrawClick,
+  onStatusChanged,
   canUpdateStatus,
   canWithdraw
 }) {
   const [detailedApp, setDetailedApp] = useState(null);
   const [selectedAttemptId, setSelectedAttemptId] = useState(null);
+  const [startingReview, setStartingReview] = useState(false);
 
   // Load complete attempt history from server if not already fully attached
   useEffect(() => {
@@ -87,8 +89,8 @@ export function ApplicationDetailsModal({
     const list = currentApp.attemptHistory?.length
       ? [...currentApp.attemptHistory]
       : currentApp.allAttempts?.length
-      ? [...currentApp.allAttempts]
-      : [currentApp];
+        ? [...currentApp.allAttempts]
+        : [currentApp];
     return list.sort((a, b) => {
       const roundDiff = (b.recruitmentRound || 1) - (a.recruitmentRound || 1);
       if (roundDiff !== 0) return roundDiff;
@@ -199,7 +201,7 @@ export function ApplicationDetailsModal({
                   }}
                 >
                   <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>
-                    Attempt #{att.attemptNumber || 1}
+                    Attempt {att.attemptNumber || 1} of 3
                   </span>
                   <span className={`badge ${attStatusInfo.badgeClass}`} style={{ fontSize: '0.7rem', padding: '2px 6px' }}>
                     {attStatusInfo.label}
@@ -222,7 +224,7 @@ export function ApplicationDetailsModal({
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <AlertCircleIcon size={16} color="var(--blue, #2563eb)" />
             <span style={{ fontSize: '0.84rem' }}>
-              Viewing historical <b>Attempt #{activeAttempt.attemptNumber}</b> ({activeAttempt.applicationId}). This record is locked and read-only.
+              Viewing historical <b>Attempt {activeAttempt.attemptNumber || 1} of 3</b> ({activeAttempt.applicationId}). This record is locked and read-only.
             </span>
           </div>
           <button
@@ -380,7 +382,7 @@ export function ApplicationDetailsModal({
       {/* Attempt-Specific Status Progression History Timeline */}
       <div style={{ marginTop: '20px' }}>
         <h4 style={{ margin: '0 0 12px', fontSize: '0.92rem', color: 'var(--navy)' }}>
-          Status History & Audit Trail (Attempt #{activeAttempt.attemptNumber || 1})
+          Status History & Audit Trail (Attempt {activeAttempt.attemptNumber || 1} of 3)
         </h4>
         <div className="audit-timeline">
           {statusHistory.map((step, idx) => {
@@ -430,6 +432,34 @@ export function ApplicationDetailsModal({
         <button type="button" className="ghost" onClick={onClose}>
           Close
         </button>
+
+        {/* Explicit Start Review Action for recruiters when application is in APPLIED status */}
+        {isLatestAttempt && canUpdateStatus && activeAttempt.status === 'APPLIED' && (
+          <button
+            type="button"
+            className="primary"
+            style={{ background: 'var(--teal, #0f766e)', borderColor: 'var(--teal, #0f766e)', color: '#ffffff' }}
+            onClick={async () => {
+              try {
+                setStartingReview(true);
+                await applicationService.updateApplicationStatus(activeAttempt._id, {
+                  status: 'UNDER_REVIEW',
+                  note: 'Review started by recruiter'
+                });
+                const enriched = await applicationService.getApplicationById(activeAttempt._id);
+                setDetailedApp(enriched);
+                onStatusChanged?.();
+              } catch (err) {
+                console.error('Failed to start review:', err);
+              } finally {
+                setStartingReview(false);
+              }
+            }}
+            disabled={startingReview}
+          >
+            {startingReview ? 'Starting Review…' : 'Start Review'}
+          </button>
+        )}
 
         {isLatestAttempt && canWithdraw && (
           <button

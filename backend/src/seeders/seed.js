@@ -12,9 +12,12 @@ import { Department } from '../models/department.model.js';
 import { Course } from '../models/course.model.js';
 import { Job } from '../models/job.model.js';
 import { Application } from '../models/application.model.js';
+import { Interview } from '../models/interview.model.js';
+import { Placement } from '../models/placement.model.js';
 import { assertStrongPassword, hashPassword } from '../utils/password.js';
 import { migrateLegacyPermissions } from '../utils/permission-migration.js';
 import { migrateApplicationIndexesAndData } from '../utils/application-indexes.js';
+import { migrateExistingSelectedApplications } from '../utils/placement-migration.js';
 
 const initialPermissions = [
   // Authentication
@@ -246,7 +249,9 @@ export async function seedInitialData() {
     Department.createIndexes(),
     Course.createIndexes(),
     Job.createIndexes(),
-    Application.createIndexes()
+    Application.createIndexes(),
+    Interview.createIndexes(),
+    Placement.createIndexes()
   ]);
 
   // Clean up any legacy non-canonical permissions
@@ -254,6 +259,9 @@ export async function seedInitialData() {
 
   // Safely migrate application indexes and attempt numbers
   await migrateApplicationIndexesAndData();
+
+  // Safely backfill Placement records for pre-existing SELECTED applications
+  await migrateExistingSelectedApplications();
 
   for (const permission of initialPermissions) {
     await Permission.updateOne({ _id: permission._id }, { $set: permission }, { upsert: true });

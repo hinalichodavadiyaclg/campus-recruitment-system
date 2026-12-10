@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { applicationService } from '../../services/application.service.js';
@@ -26,11 +26,57 @@ import {
   ALLOWED_STATUS_TRANSITIONS
 } from '../../utils/job-helpers.js';
 
+import { Modal } from '../../components/common/Modal.jsx';
 import { ApplicationDetailsModal } from './ApplicationDetailsModal.jsx';
 import { ApplicationStatusModal } from './ApplicationStatusModal.jsx';
 import { ApplicationWithdrawModal } from './ApplicationWithdrawModal.jsx';
 import { JobApplyModal } from '../jobs/JobApplyModal.jsx';
 import './Applications.css';
+
+const BULK_RECRUITMENT_ACTIONS = [
+  {
+    targetStatus: 'UNDER_REVIEW',
+    label: 'Start Review',
+    actionVerb: 'Start Review',
+    validFrom: ['APPLIED'],
+    description: 'Transition APPLIED applications to Under Review stage.'
+  },
+  {
+    targetStatus: 'SHORTLISTED',
+    label: 'Shortlist',
+    actionVerb: 'Shortlist',
+    validFrom: ['APPLIED', 'UNDER_REVIEW'],
+    description: 'Shortlist selected candidates for subsequent recruitment rounds.'
+  },
+  {
+    targetStatus: 'ASSESSMENT',
+    label: 'Move to Assessment',
+    actionVerb: 'Move to Assessment',
+    validFrom: ['UNDER_REVIEW', 'SHORTLISTED'],
+    description: 'Progress candidates to technical test or assessment stage.'
+  },
+  {
+    targetStatus: 'INTERVIEW',
+    label: 'Move to Interview',
+    actionVerb: 'Move to Interview',
+    validFrom: ['UNDER_REVIEW', 'SHORTLISTED', 'ASSESSMENT'],
+    description: 'Progress candidates to interview stage (assessment can be skipped if not required).'
+  },
+  {
+    targetStatus: 'SELECTED',
+    label: 'Select Candidate',
+    actionVerb: 'Select Candidate',
+    validFrom: ['SHORTLISTED', 'ASSESSMENT', 'INTERVIEW'],
+    description: 'Mark candidates as Selected. (Offer submission is handled separately in Placement Management).'
+  },
+  {
+    targetStatus: 'REJECTED',
+    label: 'Reject Applications',
+    actionVerb: 'Reject Applications',
+    validFrom: ['APPLIED', 'UNDER_REVIEW', 'SHORTLISTED', 'ASSESSMENT', 'INTERVIEW'],
+    description: 'Mark applications as Not Selected / Rejected.'
+  }
+];
 
 export function ApplicationsPage() {
   const { user, role, has } = useAuth();
@@ -98,6 +144,14 @@ export function ApplicationsPage() {
   const [selectedAppForStatus, setSelectedAppForStatus] = useState(null);
   const [selectedAppForWithdraw, setSelectedAppForWithdraw] = useState(null);
   const [selectedJobForReapply, setSelectedJobForReapply] = useState(null);
+
+  // Bulk actions & row expansion state
+  const [selectedAppIds, setSelectedAppIds] = useState([]);
+  const [showBulkMenu, setShowBulkMenu] = useState(false);
+  const [activeBulkActionModal, setActiveBulkActionModal] = useState(null);
+  const [bulkNote, setBulkNote] = useState('');
+  const [bulkReviewing, setBulkReviewing] = useState(false);
+  const [expandedRowIds, setExpandedRowIds] = useState(new Set());
 
   // Load available jobs for filter dropdown if user has JOB_READ and is non-student
   useEffect(() => {
@@ -199,6 +253,116 @@ export function ApplicationsPage() {
   const canAdvanceStage = (app) =>
     has('APPLICATION_UPDATE') &&
     ALLOWED_STATUS_TRANSITIONS[app.status]?.length > 0;
+
+  // Single Start Review action
+  const handleStartReview = async (app) => {
+    try {
+      await applicationService.updateApplicationStatus(app._id, {
+        status: 'UNDER_REVIEW',
+        note: 'Review started by recruiter'
+      });
+      toast('Application moved to Under Review.');
+      fetchApplications();
+    } catch (err) {
+      console.error('Failed to start review:', err);
+      setError(err.message || 'Failed to start review.');
+    }
+  };
+
+  // Bulk Selection and Recruitment Actions
+  const canBulkReview = !isStudent && has('APPLICATION_UPDATE');
+
+  // Any non-terminal application that can advance stage can be selected
+  const eligibleApps = useMemo(() => {
+    if (!canBulkReview) return [];
+    return applications.filter((a) => canAdvanceStage(a));
+  }, [applications, canBulkReview]);
+
+  const allEligibleSelected =
+    eligibleApps.length > 0 && eligibleApps.every((a) => selectedAppIds.includes(a._id));
+
+  // Selected applications objects
+  const selectedApps = useMemo(() => {
+    return applications.filter((a) => selectedAppIds.includes(a._id));
+  }, [applications, selectedAppIds]);
+
+  // Breakdown of selected candidates by status
+  const selectedStatusCounts = useMemo(() => {
+    const counts = {};
+    for (const app of selectedApps) {
+      counts[app.status] = (counts[app.status] || 0) + 1;
+    }
+    return counts;
+  }, [selectedApps]);
+
+  // Calculate common valid actions using backend transition rules (intersection across all selected applications)
+  const commonValidActions = useMemo(() => {
+    if (selectedApps.length === 0) return [];
+    return BULK_RECRUITMENT_ACTIONS.filter((action) =>
+      selectedApps.every((app) => (ALLOWED_STATUS_TRANSITIONS[app.status] || []).includes(action.targetStatus))
+    ).map((action) => ({
+      ...action,
+      eligibleApps: selectedApps,
+      ineligibleApps: [],
+      isApplicable: true,
+      isAllApplicable: true
+    }));
+  }, [selectedApps]);
+
+  const handleToggleSelectAll = () => {
+    if (allEligibleSelected) {
+      setSelectedAppIds((prev) => prev.filter((id) => !eligibleApps.some((a) => a._id === id)));
+    } else {
+      const eligibleIds = eligibleApps.map((a) => a._id);
+      setSelectedAppIds((prev) => Array.from(new Set([...prev, ...eligibleIds])));
+    }
+  };
+
+  const handleToggleSelectRow = (appId) => {
+    setSelectedAppIds((prev) =>
+      prev.includes(appId) ? prev.filter((id) => id !== appId) : [...prev, appId]
+    );
+  };
+
+  const handleExecuteBulkAction = async () => {
+    if (!activeBulkActionModal || activeBulkActionModal.eligibleApps.length === 0) return;
+    try {
+      setBulkReviewing(true);
+      const eligibleIds = activeBulkActionModal.eligibleApps.map((a) => a._id);
+      const res = await applicationService.bulkUpdateStatus(eligibleIds, {
+        status: activeBulkActionModal.targetStatus,
+        note: bulkNote.trim() || undefined
+      });
+
+      if (res?.failureCount > 0) {
+        toast(`Updated ${res.successCount} candidate(s). ${res.failureCount} failed.`);
+      } else {
+        const targetLabel =
+          APPLICATION_STATUS_INFO[activeBulkActionModal.targetStatus]?.label ||
+          activeBulkActionModal.targetStatus;
+        toast(`Successfully updated ${res?.successCount || eligibleIds.length} candidate(s) to ${targetLabel}.`);
+      }
+
+      setActiveBulkActionModal(null);
+      setSelectedAppIds([]);
+      fetchApplications();
+    } catch (err) {
+      console.error('Bulk update error:', err);
+      setError(err.message || 'Bulk status update failed.');
+    } finally {
+      setBulkReviewing(false);
+    }
+  };
+
+  // Inline Expandable Attempt History
+  const toggleRowExpand = (appId) => {
+    setExpandedRowIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(appId)) next.delete(appId);
+      else next.add(appId);
+      return next;
+    });
+  };
 
   return (
     <PortalLayout
@@ -541,6 +705,102 @@ export function ApplicationsPage() {
         </div>
       )}
 
+      {/* Contextual Bulk Action Bar */}
+      {canBulkReview && selectedAppIds.length > 0 && (
+        <div className="bulk-toolbar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span className="bulk-toolbar-count">
+              ✓ {selectedAppIds.length} candidate(s) selected
+            </span>
+            <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+              {Object.entries(selectedStatusCounts).map(([st, count]) => {
+                const info = APPLICATION_STATUS_INFO[st] || { label: st, badgeClass: 'neutral' };
+                return (
+                  <span key={st} className={`badge ${info.badgeClass}`} style={{ fontSize: '0.72rem', padding: '1px 6px' }}>
+                    {count} {info.label}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            {/* Single Bulk Actions Dropdown */}
+            <div className="bulk-dropdown-wrap">
+              <button
+                type="button"
+                className="btn-bulk-dropdown"
+                onClick={() => setShowBulkMenu((prev) => !prev)}
+                disabled={bulkReviewing}
+                aria-expanded={showBulkMenu}
+              >
+                <span>Bulk Actions</span>
+                <span style={{ fontSize: '0.72rem' }}>▼</span>
+              </button>
+
+              {showBulkMenu && (
+                <>
+                  <div className="bulk-dropdown-backdrop" onClick={() => setShowBulkMenu(false)} />
+                  <div className="bulk-dropdown-menu">
+                    <div style={{ padding: '6px 10px', fontSize: '0.75rem', fontWeight: 700, color: 'var(--muted)', borderBottom: '1px solid #f1f5f9' }}>
+                      ACTIONS FOR {selectedAppIds.length} SELECTED CANDIDATE(S)
+                    </div>
+                    {commonValidActions.length > 0 ? (
+                      commonValidActions.map((act) => (
+                        <button
+                          key={act.targetStatus}
+                          type="button"
+                          className="bulk-dropdown-item"
+                          onClick={() => {
+                            setShowBulkMenu(false);
+                            setBulkNote('');
+                            setActiveBulkActionModal(act);
+                          }}
+                          title={`Apply ${act.label} to all ${selectedAppIds.length} candidate(s)`}
+                        >
+                          <div className="bulk-dropdown-item-header">
+                            <span style={{ color: act.targetStatus === 'REJECTED' ? 'var(--red, #dc2626)' : 'var(--ink)' }}>
+                              {act.label}
+                            </span>
+                            <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--teal, #0f766e)' }}>
+                              All {selectedAppIds.length} eligible
+                            </span>
+                          </div>
+                          <div className="bulk-dropdown-item-desc">
+                            {act.description}
+                          </div>
+                        </button>
+                      ))
+                    ) : (
+                      <div style={{ padding: '16px 14px', fontSize: '0.84rem', color: 'var(--muted)', textAlign: 'center', lineHeight: 1.5 }}>
+                        <div style={{ fontWeight: 600, color: 'var(--ink)', marginBottom: '4px' }}>
+                          No common bulk actions available
+                        </div>
+                        <div>
+                          The selected applications do not share a common valid stage. Please change your selection to candidates in compatible stages.
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="btn-bulk-clear"
+              onClick={() => {
+                setSelectedAppIds([]);
+                setShowBulkMenu(false);
+              }}
+              disabled={bulkReviewing}
+            >
+              Clear Selection
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Applications Data Table */}
       {!loading && !error && applications.length > 0 && (
         <div className="card table-card">
@@ -548,12 +808,23 @@ export function ApplicationsPage() {
             <table className="data-table applications-table">
               <thead>
                 <tr>
+                  {canBulkReview && (
+                    <th style={{ width: '38px', textAlign: 'center' }}>
+                      <input
+                        type="checkbox"
+                        checked={allEligibleSelected}
+                        onChange={handleToggleSelectAll}
+                        disabled={eligibleApps.length === 0}
+                        title="Select all APPLIED candidates on this page"
+                      />
+                    </th>
+                  )}
                   <th>Application ID</th>
                   {!isStudent && <th>Candidate</th>}
                   {!isStudent && <th>Academic Info</th>}
                   <th>Job Title & Company</th>
                   <th style={{ textAlign: 'center' }}>Round</th>
-                  <th style={{ textAlign: 'center' }}>{isStudent ? 'Attempt' : 'Attempts'}</th>
+                  <th style={{ textAlign: 'center' }}>Attempt</th>
                   <th>Applied Date</th>
                   <th>Current Stage</th>
                   {!isStudent && <th>Resume</th>}
@@ -576,12 +847,27 @@ export function ApplicationsPage() {
                   const resumeUrl = app.resumeSnapshot?.url || studentInfo.resume?.url;
 
                   return (
-                    <tr
-                      key={app._id}
-                      className="clickable-app-row"
-                      onClick={() => handleOpenDetails(app)}
-                      title="Click anywhere on this row to view application details"
-                    >
+                    <React.Fragment key={app._id}>
+                      <tr
+                        className={`clickable-app-row ${selectedAppIds.includes(app._id) ? 'row-selected' : ''}`}
+                        onClick={() => handleOpenDetails(app)}
+                        title="Click anywhere on this row to view application details"
+                      >
+                      {canBulkReview && (
+                        <td style={{ width: '38px', textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedAppIds.includes(app._id)}
+                            onChange={() => handleToggleSelectRow(app._id)}
+                            disabled={!canAdvanceStage(app)}
+                            title={
+                              canAdvanceStage(app)
+                                ? `Select ${app.applicationId} for bulk actions`
+                                : `Applications in ${app.status} status cannot be transitioned`
+                            }
+                          />
+                        </td>
+                      )}
                       {/* ID */}
                       <td>
                         <strong
@@ -636,44 +922,48 @@ export function ApplicationsPage() {
 
                       {/* Attempt Info */}
                       <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
-                        {isStudent ? (
-                          (app.totalAttempts > 1 || app.attemptNumber > 1) ? (
+                        <div>
+                          {(app.attemptNumber === 2 || app.totalAttempts === 2) ? (
                             <span
-                              className={`badge ${(app.attemptNumber === 2 || app.totalAttempts === 2)
-                                  ? 'warning'
-                                  : 'danger'
-                                }`}
+                              className="badge warning"
                               style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}
                             >
-                              {(app.attemptNumber === 2 || app.totalAttempts === 2)
-                                ? 'Attempt 2'
-                                : 'Attempt 3'}
+                              Attempt 2 of 3
+                            </span>
+                          ) : (app.attemptNumber === 3 || app.totalAttempts === 3) ? (
+                            <span
+                              className="badge danger"
+                              style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}
+                            >
+                              Attempt 3 of 3 (Final)
                             </span>
                           ) : (
                             <span
                               className="badge neutral"
                               style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}
                             >
-                              Attempt 1
+                              Attempt 1 of 3
                             </span>
-                          )
-                        ) : (
-                          (app.totalAttempts > 1) ? (
-                            <span
-                              className={`badge ${app.totalAttempts === 2 ? 'warning' : 'danger'}`}
-                              style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}
-                            >
-                              {app.totalAttempts === 2 ? 'Reapplied (2)' : `Attempt ${app.totalAttempts}`}
-                            </span>
-                          ) : (
-                            <span
-                              className="badge neutral"
-                              style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}
-                            >
-                              Attempt 1
-                            </span>
-                          )
-                        )}
+                          )}
+
+                          {((app.totalAttempts || app.allAttempts?.length || 1) > 1) && (
+                            <div style={{ marginTop: '4px' }}>
+                              <button
+                                type="button"
+                                className="app-expand-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleRowExpand(app._id);
+                                }}
+                                title="Toggle attempt history"
+                              >
+                                {expandedRowIds.has(app._id)
+                                  ? 'Hide History ▲'
+                                  : `View History (${app.totalAttempts || app.allAttempts?.length}) ▼`}
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </td>
 
                       {/* Applied Date */}
@@ -784,6 +1074,20 @@ export function ApplicationsPage() {
                                     <span>View Details</span>
                                   </button>
 
+                                  {!isStudent && canAdvanceStage(app) && app.status === 'APPLIED' && (
+                                    <button
+                                      type="button"
+                                      className="app-action-menu-item teal"
+                                      onClick={async () => {
+                                        setOpenActionMenuId(null);
+                                        await handleStartReview(app);
+                                      }}
+                                    >
+                                      <CheckCircleIcon size={14} color="var(--teal)" />
+                                      <span>Start Review</span>
+                                    </button>
+                                  )}
+
                                   {canAdvanceStage(app) && (
                                     <button
                                       type="button"
@@ -804,8 +1108,93 @@ export function ApplicationsPage() {
                         </td>
                       )}
                     </tr>
-                  );
-                })}
+
+                    {/* Inline Expandable Attempt History Sub-row */}
+                    {expandedRowIds.has(app._id) && (
+                      <tr className="app-expanded-subrow">
+                        <td
+                          colSpan={canBulkReview ? (!isStudent ? 11 : 8) : (!isStudent ? 10 : 7)}
+                          style={{ padding: '8px 14px 14px 14px', background: '#f8fafc' }}
+                        >
+                          <div className="app-expanded-card">
+                            <div className="app-expanded-card-header">
+                              <strong>Attempt History ({app.totalAttempts || app.allAttempts?.length || 1} of 3 attempts used)</strong>
+                              <span style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                                Historical attempts are locked and read-only.
+                              </span>
+                            </div>
+                            <div className="app-expanded-card-body">
+                              {((app.allAttempts && app.allAttempts.length > 0)
+                                ? [...app.allAttempts].sort((a, b) => (b.attemptNumber || 1) - (a.attemptNumber || 1))
+                                : [app]
+                              ).map((att) => {
+                                const isCurrent = (att.attemptNumber || 1) === (app.attemptNumber || app.totalAttempts || 1);
+                                const attStatus = APPLICATION_STATUS_INFO[att.status] || { label: att.status, badgeClass: 'neutral' };
+                                const attResume = att.resumeSnapshot?.url;
+
+                                return (
+                                  <div key={att._id || att.attemptNumber} className={`app-attempt-item ${isCurrent ? 'current' : ''}`}>
+                                    <div className="app-attempt-item-left">
+                                      <span className="job-id-pill" style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: '0.78rem' }}>
+                                        {att.applicationId}
+                                      </span>
+                                      <span style={{ fontWeight: 700, fontSize: '0.8rem' }}>
+                                        Attempt {att.attemptNumber || 1} of 3
+                                      </span>
+                                      <span className="badge neutral" style={{ fontSize: '0.7rem' }}>
+                                        Round {att.recruitmentRound || app.recruitmentRound || 1}
+                                      </span>
+                                      <span className={`badge ${attStatus.badgeClass}`} style={{ fontSize: '0.7rem' }}>
+                                        {attStatus.label}
+                                      </span>
+                                      {isCurrent && (
+                                        <span className="badge teal" style={{ fontSize: '0.68rem' }}>
+                                          Current
+                                        </span>
+                                      )}
+                                      <span style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>
+                                        Applied: {formatDate(att.createdAt)}
+                                      </span>
+                                    </div>
+                                    <div className="app-attempt-item-right">
+                                      {attResume && (
+                                        <a
+                                          href={attResume}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="app-resume-link"
+                                          style={{ padding: '3px 8px', fontSize: '0.75rem' }}
+                                          onClick={(e) => e.stopPropagation()}
+                                          title="Preview resume submitted with this attempt"
+                                        >
+                                          <DocumentIcon size={12} />
+                                          <span>Resume</span>
+                                          <ExternalLinkIcon size={10} />
+                                        </a>
+                                      )}
+                                      <button
+                                        type="button"
+                                        className="app-btn-action ghost"
+                                        style={{ padding: '3px 8px', fontSize: '0.75rem', height: '26px' }}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleOpenDetails(att);
+                                        }}
+                                      >
+                                        Inspect
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
+                );
+              })}
               </tbody>
             </table>
           </div>
@@ -857,6 +1246,7 @@ export function ApplicationsPage() {
           application={selectedAppForDetails}
           canUpdateStatus={canAdvanceStage(selectedAppForDetails)}
           canWithdraw={canCandidateWithdraw(selectedAppForDetails)}
+          onStatusChanged={fetchApplications}
           onUpdateStatusClick={(app) => {
             setSelectedAppForDetails(null);
             setSelectedAppForStatus(app);
@@ -897,6 +1287,127 @@ export function ApplicationsPage() {
             fetchApplications();
           }}
         />
+      )}
+
+      {/* Contextual Bulk Action Confirmation Modal */}
+      {activeBulkActionModal && (
+        <Modal
+          isOpen={Boolean(activeBulkActionModal)}
+          onClose={() => setActiveBulkActionModal(null)}
+          maxWidth="560px"
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <div>
+              <h3 style={{ margin: '0 0 4px', fontSize: '1.2rem', color: 'var(--ink)' }}>
+                {activeBulkActionModal.label}
+              </h3>
+              <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--muted)' }}>
+                Target stage: <strong>{APPLICATION_STATUS_INFO[activeBulkActionModal.targetStatus]?.label || activeBulkActionModal.targetStatus}</strong>
+              </p>
+            </div>
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => setActiveBulkActionModal(null)}
+              style={{ padding: '6px', borderRadius: '50%', minWidth: '32px', height: '32px' }}
+              aria-label="Close modal"
+            >
+              <XIcon size={18} />
+            </button>
+          </div>
+
+          <div style={{ marginBottom: '16px', fontSize: '0.88rem', color: 'var(--ink)' }}>
+            <div style={{ padding: '10px 14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px', marginBottom: '14px' }}>
+              <div>
+                <strong>{activeBulkActionModal.eligibleApps.length}</strong> of <strong>{selectedAppIds.length}</strong> selected candidate(s) are eligible to transition to <strong>{APPLICATION_STATUS_INFO[activeBulkActionModal.targetStatus]?.label}</strong>.
+              </div>
+            </div>
+
+            {/* Explicit listing of eligible candidates */}
+            <div style={{ marginBottom: '14px' }}>
+              <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--teal-dark, #0d5f58)', marginBottom: '6px' }}>
+                Eligible Candidate(s) ({activeBulkActionModal.eligibleApps.length}):
+              </div>
+              <div style={{ maxHeight: '110px', overflowY: 'auto', border: '1px solid #ccfbf1', borderRadius: '6px', background: '#f0fdfa', padding: '6px 12px' }}>
+                {activeBulkActionModal.eligibleApps.map((app) => (
+                  <div key={app._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem', padding: '4px 0', borderBottom: '1px solid #e6fffa' }}>
+                    <span>
+                      <strong>{app.studentSnapshot?.firstName} {app.studentSnapshot?.lastName}</strong> ({app.applicationId || app.studentSnapshot?.universityId})
+                    </span>
+                    <span style={{ fontWeight: 600, fontSize: '0.76rem', color: 'var(--teal, #0f766e)' }}>
+                      {APPLICATION_STATUS_INFO[app.status]?.label || app.status} → {APPLICATION_STATUS_INFO[activeBulkActionModal.targetStatus]?.label}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Explicit listing of ineligible candidates with clear reason */}
+            {activeBulkActionModal.ineligibleApps.length > 0 && (
+              <div style={{ marginBottom: '14px' }}>
+                <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--red, #b91c1c)', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <AlertCircleIcon size={15} color="var(--red, #b91c1c)" />
+                  <span>Ineligible Candidate(s) ({activeBulkActionModal.ineligibleApps.length}) — Will NOT be modified:</span>
+                </div>
+                <div style={{ maxHeight: '120px', overflowY: 'auto', border: '1px solid #fecaca', borderRadius: '6px', background: '#fef2f2', padding: '6px 12px' }}>
+                  {activeBulkActionModal.ineligibleApps.map((app) => (
+                    <div key={app._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem', padding: '4px 0', borderBottom: '1px dashed #fca5a5' }}>
+                      <span>
+                        <strong>{app.studentSnapshot?.firstName} {app.studentSnapshot?.lastName}</strong> ({app.applicationId || app.studentSnapshot?.universityId})
+                      </span>
+                      <span style={{ color: '#991b1b', fontSize: '0.74rem' }}>
+                        Current: <strong>{APPLICATION_STATUS_INFO[app.status]?.label || app.status}</strong> (Requires: {activeBulkActionModal.validFrom.map(s => APPLICATION_STATUS_INFO[s]?.label || s).join(', ')})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <p style={{ margin: '6px 0 0', fontSize: '0.76rem', color: 'var(--muted)' }}>
+                  These candidates cannot transition to {APPLICATION_STATUS_INFO[activeBulkActionModal.targetStatus]?.label} from their current stage. They will remain completely untouched.
+                </p>
+              </div>
+            )}
+
+            <div style={{ marginTop: '14px' }}>
+              <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: 'var(--ink)', marginBottom: '6px' }}>
+                Transition Note / Remarks (Optional)
+              </label>
+              <textarea
+                rows="2"
+                style={{
+                  width: '100%',
+                  padding: '8px 12px',
+                  borderRadius: '6px',
+                  border: '1px solid var(--line)',
+                  fontSize: '0.85rem',
+                  fontFamily: 'inherit',
+                  resize: 'vertical'
+                }}
+                placeholder="Add optional notes for status history and candidate notifications..."
+                value={bulkNote}
+                onChange={(e) => setBulkNote(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '12px', borderTop: '1px solid var(--line)' }}>
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => setActiveBulkActionModal(null)}
+              disabled={bulkReviewing}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className={activeBulkActionModal.targetStatus === 'REJECTED' ? 'danger' : 'primary'}
+              onClick={handleExecuteBulkAction}
+              disabled={bulkReviewing || activeBulkActionModal.eligibleApps.length === 0}
+            >
+              {bulkReviewing ? 'Processing…' : `Confirm ${activeBulkActionModal.actionVerb} (${activeBulkActionModal.eligibleApps.length})`}
+            </button>
+          </div>
+        </Modal>
       )}
     </PortalLayout>
   );

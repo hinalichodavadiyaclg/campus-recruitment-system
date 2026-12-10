@@ -7,6 +7,7 @@ import { placementOfficerService } from '../../services/placement_officer.servic
 import { sessionService } from '../../services/session.service.js';
 import { jobService } from '../../services/job.service.js';
 import { applicationService } from '../../services/application.service.js';
+import { placementService } from '../../services/placement.service.js';
 import {
   GraduationCapIcon,
   BuildingIcon,
@@ -44,12 +45,14 @@ export function SuperAdminDashboard() {
     jobs: 0,
     applications: 0,
     interviews: 0,
-    placed: 0
+    placed: 0,
+    placementRecords: 0
   });
 
   const [activities, setActivities] = useState([]);
   const [upcomingInterviews, setUpcomingInterviews] = useState([]);
   const [applicationsList, setApplicationsList] = useState([]);
+  const [placementsList, setPlacementsList] = useState([]);
 
   const currentYear = new Date().getFullYear();
   const [dateRange, setDateRange] = useState(`Academic Year ${currentYear}-${currentYear + 1}`);
@@ -71,6 +74,7 @@ export function SuperAdminDashboard() {
       };
 
       let loadedApps = [];
+      let loadedPlacements = [];
 
       try {
         if (has('STUDENT_READ') || has('STUDENT_IMPORT')) {
@@ -99,21 +103,14 @@ export function SuperAdminDashboard() {
 
       try {
         if (has('APPLICATION_READ')) {
-          const [appsRes, placedRes, interviewRes] = await Promise.allSettled([
+          const [appsRes, interviewRes] = await Promise.allSettled([
             applicationService.listApplications({ limit: 100 }),
-            applicationService.listApplications({ status: 'SELECTED', limit: 1 }),
             applicationService.listApplications({ status: 'INTERVIEW', limit: 10 })
           ]);
 
           if (appsRes.status === 'fulfilled' && appsRes.value) {
             updates.applications = appsRes.value.total ?? (appsRes.value.items?.length || 0);
             loadedApps = appsRes.value.items || [];
-          }
-
-          if (placedRes.status === 'fulfilled' && placedRes.value?.total !== undefined) {
-            updates.placed = placedRes.value.total;
-          } else {
-            updates.placed = loadedApps.filter((a) => a.status === 'SELECTED').length;
           }
 
           if (interviewRes.status === 'fulfilled' && interviewRes.value?.total !== undefined) {
@@ -129,9 +126,21 @@ export function SuperAdminDashboard() {
         }
       } catch {}
 
+      // Query real verified placement data from placementService
+      try {
+        const placementsRes = await placementService.listPlacements({ limit: 100 });
+        if (placementsRes) {
+          // Official placed metric is candidates who joined (isJoined === true)
+          updates.placed = placementsRes.statistics?.totalJoined ?? 0;
+          updates.placementRecords = placementsRes.total ?? 0;
+          loadedPlacements = placementsRes.items || [];
+        }
+      } catch {}
+
       if (mounted) {
         setStats(updates);
         setApplicationsList(loadedApps);
+        setPlacementsList(loadedPlacements);
       }
 
       // Load real sessions or fallback to recent application actions for activity feed
@@ -298,9 +307,9 @@ export function SuperAdminDashboard() {
   );
 
   const plaCountsByBucket = timelineBuckets.map((b) =>
-    applicationsList.filter((a) => {
-      const dt = new Date(a.updatedAt || a.createdAt);
-      return a.status === 'SELECTED' && dt >= b.start && dt <= b.end;
+    placementsList.filter((p) => {
+      const dt = new Date(p.joiningDate || p.selectionDate || p.createdAt);
+      return (p.isJoined || p.status === 'JOINED') && dt >= b.start && dt <= b.end;
     }).length
   );
 
@@ -426,7 +435,7 @@ export function SuperAdminDashboard() {
     { label: 'Under Review', count: statusCounts.UNDER_REVIEW, pct: getPct(statusCounts.UNDER_REVIEW), color: '#eab308' },
     { label: 'Shortlisted', count: statusCounts.SHORTLISTED, pct: getPct(statusCounts.SHORTLISTED), color: '#8b5cf6' },
     { label: 'Interviews', count: statusCounts.INTERVIEW, pct: getPct(statusCounts.INTERVIEW), color: '#f97316' },
-    { label: 'Selected / Placed', count: statusCounts.SELECTED, pct: getPct(statusCounts.SELECTED), color: '#22c55e' },
+    { label: 'Selected', count: statusCounts.SELECTED, pct: getPct(statusCounts.SELECTED), color: '#22c55e' },
     { label: 'Rejected', count: statusCounts.REJECTED, pct: getPct(statusCounts.REJECTED), color: '#ef4444' },
     { label: 'Withdrawn', count: statusCounts.WITHDRAWN, pct: getPct(statusCounts.WITHDRAWN), color: '#64748b' }
   ];
@@ -834,14 +843,27 @@ export function SuperAdminDashboard() {
           </div>
 
           {/* Card 6: Students Placed */}
-          <div
-            title="Total Students Placed"
+          <a
+            href="#/placements"
+            title="Total Students Placed (Click to view Placement Records)"
             style={{
+              textDecoration: 'none',
+              display: 'block',
               background: '#ffffff',
               border: '1px solid #e2e8f0',
               borderRadius: '12px',
               padding: '16px 16px',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.02)'
+              boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+              transition: 'transform 0.15s ease, box-shadow 0.15s ease',
+              cursor: 'pointer'
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.transform = 'translateY(-2px)';
+              e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.05)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.transform = 'none';
+              e.currentTarget.style.boxShadow = '0 1px 3px rgba(0,0,0,0.02)';
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -877,9 +899,12 @@ export function SuperAdminDashboard() {
                 <div style={{ fontSize: '1.65rem', fontWeight: 700, color: '#0f172a', lineHeight: 1 }}>
                   {stats.placed}
                 </div>
+                <div style={{ fontSize: '0.72rem', color: '#0d9488', fontWeight: 600, marginTop: '3px' }}>
+                  {stats.placed} Joined {stats.placementRecords ? `• ${stats.placementRecords} Records` : ''}
+                </div>
               </div>
             </div>
-          </div>
+          </a>
         </div>
 
         {/* MIDDLE ROW: 2 Charts (Recruitment Overview & Application Status) */}
