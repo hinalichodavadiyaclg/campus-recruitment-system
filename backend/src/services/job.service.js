@@ -1,7 +1,8 @@
-import { Job } from '../models/job.model.js';
+import { Job, DEFAULT_PIPELINE_STAGES } from '../models/job.model.js';
 import { Company } from '../models/company.model.js';
 import { Application } from '../models/application.model.js';
 import { Student } from '../models/student.model.js';
+import { PlacementOfficer } from '../models/placement_officer.model.js';
 import { ROLE_IDS } from '../utils/access-constants.js';
 import { AppError } from '../utils/app-error.js';
 import { executeWithJobIdRetry, getNextCandidateJobId } from '../utils/job-id.js';
@@ -19,10 +20,12 @@ function escapeRegex(str) {
 
 export async function createJob({ auth, body }) {
   let companyId;
+  let pipelineControl = 'COMPANY';
 
   if (auth.userType === 'COMPANY' || auth.roleId === ROLE_IDS.COMPANY) {
     const company = await findCompanyByUserId(auth.userId);
     companyId = company._id;
+    pipelineControl = 'COMPANY';
   } else {
     // Dynamic RBAC: Route middleware verifies PERMISSION_IDS.JOB_CREATE.
     // Non-company authorized users (Admin, Head, Coordinator, etc.) create jobs on behalf of companies.
@@ -34,6 +37,21 @@ export async function createJob({ auth, body }) {
       throw new AppError(404, 'COMPANY_NOT_FOUND', 'Company profile not found.');
     }
     companyId = company._id;
+    pipelineControl = 'UNIVERSITY';
+
+    // Coordinator scope check
+    if (auth.roleId === ROLE_IDS.PLACEMENT_COORDINATOR) {
+      const officer = await PlacementOfficer.findOne({ userId: auth.userId }).lean();
+      if (officer) {
+        const coordDept = await getCoordinatorDepartment(auth);
+        if (coordDept?.departmentId) {
+          const allowedDeptIds = body.eligibilityCriteria?.allowedDepartmentIds || [];
+          if (allowedDeptIds.length > 0 && !allowedDeptIds.map(String).includes(String(coordDept.departmentId))) {
+            throw new AppError(403, 'FORBIDDEN', 'Placement Coordinators can only create university jobs within their assigned department scope.');
+          }
+        }
+      }
+    }
   }
 
   const deadline = new Date(body.deadline);
@@ -41,17 +59,45 @@ export async function createJob({ auth, body }) {
     throw new AppError(400, 'INVALID_DEADLINE', 'Job deadline must be in the future when publishing.');
   }
 
+  // Configure recruitment pipeline stages (generic defaults: Resume Screening, Assessment / Evaluation, Interview)
+  let pipelineStages = [];
+  if (body.pipeline && Array.isArray(body.pipeline.stages) && body.pipeline.stages.length > 0) {
+    pipelineStages = body.pipeline.stages.map((st, idx) => ({
+      stageId: st.stageId || `stage_${idx + 1}_${Date.now().toString(36)}`,
+      name: st.name.trim(),
+      mappedStatus: st.mappedStatus || 'UNDER_REVIEW',
+      order: idx + 1,
+      description: st.description || '',
+      isMandatory: st.isMandatory !== false
+    }));
+  } else {
+    pipelineStages = DEFAULT_PIPELINE_STAGES.map((st, idx) => ({
+      ...st,
+      order: idx + 1
+    }));
+  }
+
   const jobData = {
     ...body,
     companyId,
     createdBy: auth.userId,
+    pipelineControl: body.pipelineControl || pipelineControl,
+    companyCanModifyPipeline: Boolean(body.companyCanModifyPipeline),
+    pipeline: {
+      version: 1,
+      stages: pipelineStages,
+      lastModifiedBy: auth.userId,
+      lastModifiedAt: new Date()
+    },
+    pipelineHistory: [],
+    selectionProcess: pipelineStages.map((s) => s.name),
     recruitmentRound: 1,
     publishedAt: body.status === 'OPEN' ? new Date() : undefined,
     history: [
       {
         action: 'CREATED',
         changedBy: auth.userId,
-        note: 'Job posting created',
+        note: `Job posting created with ${pipelineControl.toLowerCase()}-defined recruitment pipeline (${pipelineStages.length} stages)`,
         changedAt: new Date()
       }
     ]
@@ -399,8 +445,10 @@ export async function updateJob({ auth, id, body }) {
     throw new AppError(404, 'JOB_NOT_FOUND', 'Job posting not found.');
   }
 
-  if (auth.userType === 'COMPANY' || auth.roleId === ROLE_IDS.COMPANY) {
-    const company = await findCompanyByUserId(auth.userId);
+  const isCompany = auth.userType === 'COMPANY' || auth.roleId === ROLE_IDS.COMPANY;
+  let company = null;
+  if (isCompany) {
+    company = await findCompanyByUserId(auth.userId);
     if (String(job.companyId) !== String(company._id)) {
       throw new AppError(403, 'FORBIDDEN', 'You do not have permission to update another company\'s job posting.');
     }
@@ -413,10 +461,112 @@ export async function updateJob({ auth, id, body }) {
     }
   }
 
+  // 1. Check pipeline modification authorization
+  if (body.pipeline && Array.isArray(body.pipeline.stages)) {
+    if (job.pipelineControl === 'UNIVERSITY') {
+      if (isCompany) {
+        if (!job.companyCanModifyPipeline) {
+          throw new AppError(
+            403,
+            'FORBIDDEN',
+            'University-defined recruitment pipelines cannot be modified by the hiring company unless authorized by the Placement Team.'
+          );
+        }
+      } else if (auth.roleId === ROLE_IDS.PLACEMENT_COORDINATOR) {
+        const officer = await PlacementOfficer.findOne({ userId: auth.userId }).lean();
+        if (officer) {
+          const coordDept = await getCoordinatorDepartment(auth);
+          if (coordDept?.departmentId) {
+            const allowedDeptIds = (job.eligibilityCriteria?.allowedDepartmentIds || []).map((d) => String(d?._id || d));
+            if (allowedDeptIds.length > 0 && !allowedDeptIds.includes(String(coordDept.departmentId))) {
+              throw new AppError(403, 'FORBIDDEN', 'Placement Coordinators can only manage university pipelines for jobs within their assigned department.');
+            }
+          }
+        }
+      }
+    } else if (job.pipelineControl === 'COMPANY') {
+      if (isCompany && String(job.companyId) !== String(company._id)) {
+        throw new AppError(403, 'FORBIDDEN', 'You do not have permission to modify another company\'s recruitment pipeline.');
+      }
+    }
+  }
+
+  // 2. Allow Placement Head / Coordinator / Admin to update authorization flag
+  if (body.companyCanModifyPipeline !== undefined && !isCompany) {
+    job.companyCanModifyPipeline = Boolean(body.companyCanModifyPipeline);
+  }
+
   if (body.deadline) {
     const deadline = new Date(body.deadline);
     if (job.status === 'OPEN' && deadline <= new Date()) {
       throw new AppError(400, 'INVALID_DEADLINE', 'Job deadline must be in the future for an active job.');
+    }
+  }
+
+  // 3. Process pipeline changes with versioning
+  let pipelineChanged = false;
+  if (body.pipeline && Array.isArray(body.pipeline.stages) && body.pipeline.stages.length > 0) {
+    const existingStages = job.pipeline?.stages || [];
+    const existingStageMap = new Map(existingStages.map((s) => [s.stageId, s]));
+
+    const newStages = body.pipeline.stages.map((st, idx) => ({
+      stageId: st.stageId && existingStageMap.has(st.stageId) ? st.stageId : (st.stageId || `stage_${idx + 1}_${Date.now().toString(36)}`),
+      name: st.name.trim(),
+      mappedStatus: st.mappedStatus || 'UNDER_REVIEW',
+      order: idx + 1,
+      description: st.description || '',
+      isMandatory: st.isMandatory !== false
+    }));
+
+    // Detect if stages actually changed
+    const isDifferent =
+      newStages.length !== existingStages.length ||
+      newStages.some((st, i) => {
+        const ex = existingStages[i];
+        return !ex || ex.stageId !== st.stageId || ex.name !== st.name || ex.mappedStatus !== st.mappedStatus || ex.order !== st.order;
+      });
+
+    if (isDifferent) {
+      pipelineChanged = true;
+      const existingAppsCount = await Application.countDocuments({ jobId: job._id });
+
+      if (existingAppsCount > 0) {
+        // Pipeline Versioning (Section 5): Archive current version and increment
+        const currentVersion = job.pipeline?.version || 1;
+        job.pipelineHistory.push({
+          version: currentVersion,
+          stages: existingStages,
+          archivedAt: new Date(),
+          archivedBy: auth.userId,
+          reason: body.pipelineChangeReason || 'Recruitment pipeline modified after applications opened'
+        });
+
+        const nextVersion = currentVersion + 1;
+        job.pipeline = {
+          version: nextVersion,
+          stages: newStages,
+          lastModifiedBy: auth.userId,
+          lastModifiedAt: new Date()
+        };
+
+        job.history.push({
+          action: 'PIPELINE_VERSIONED',
+          changedBy: auth.userId,
+          note: `Recruitment pipeline updated to Version ${nextVersion} (${newStages.length} stages)`,
+          details: { previousVersion: currentVersion, newVersion: nextVersion },
+          changedAt: new Date()
+        });
+      } else {
+        // No applications exist yet, update in-place at current version
+        job.pipeline = {
+          version: job.pipeline?.version || 1,
+          stages: newStages,
+          lastModifiedBy: auth.userId,
+          lastModifiedAt: new Date()
+        };
+      }
+
+      job.selectionProcess = newStages.map((s) => s.name);
     }
   }
 
@@ -430,7 +580,6 @@ export async function updateJob({ auth, id, body }) {
     'location',
     'vacancies',
     'compensation',
-    'selectionProcess',
     'eligibilityMode',
     'eligibilityCriteria',
     'deadline'
@@ -442,12 +591,14 @@ export async function updateJob({ auth, id, body }) {
     }
   }
 
-  job.history.push({
-    action: 'UPDATED',
-    changedBy: auth.userId,
-    note: 'Job details updated',
-    changedAt: new Date()
-  });
+  if (!pipelineChanged) {
+    job.history.push({
+      action: 'UPDATED',
+      changedBy: auth.userId,
+      note: 'Job details updated',
+      changedAt: new Date()
+    });
+  }
 
   await job.save();
 

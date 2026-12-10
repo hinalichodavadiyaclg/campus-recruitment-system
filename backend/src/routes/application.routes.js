@@ -14,7 +14,8 @@ import {
   applicationIdParamsSchema,
   applicationListQuerySchema,
   applicationStatusUpdateSchema,
-  applicationWithdrawSchema
+  applicationWithdrawSchema,
+  applicationBulkStatusUpdateSchema
 } from '../validators/schemas.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -86,6 +87,13 @@ applicationRoutes.get(
   authorizePermissions(PERMISSION_IDS.APPLICATION_READ),
   validate(applicationListQuerySchema),
   applicationController.list
+);
+
+applicationRoutes.patch(
+  '/bulk-status',
+  authorizePermissions(PERMISSION_IDS.APPLICATION_UPDATE),
+  validate(applicationBulkStatusUpdateSchema),
+  applicationController.bulkUpdateStatus
 );
 
 applicationRoutes.get(

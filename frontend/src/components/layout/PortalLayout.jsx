@@ -59,6 +59,7 @@ import {
   LogOutIcon,
   SearchIcon,
   BellIcon,
+  AwardIcon,
   MenuIcon,
   ChevronDownIcon,
   ChevronRightIcon
@@ -80,7 +81,8 @@ export {
   ChartIcon,
   ImportIcon,
   SettingsIcon,
-  LogOutIcon
+  LogOutIcon,
+  AwardIcon
 };
 
 import { NAVIGATION_GROUPS, getVisibleNavGroups } from './navigationConfig.js';
@@ -101,7 +103,8 @@ const NAV_ICONS = {
   ImportIcon,
   ChartIcon,
   SettingsIcon,
-  BellIcon
+  BellIcon,
+  AwardIcon
 };
 
 export function PortalLayout({
@@ -142,7 +145,7 @@ export function PortalLayout({
     return currentPath === route || currentPath.startsWith(route + '/');
   };
 
-  const visibleGroups = getVisibleNavGroups(NAVIGATION_GROUPS, has, { loading });
+  const visibleGroups = getVisibleNavGroups(NAVIGATION_GROUPS, has, { loading, user, role });
 
   return (
     <div className="portal">

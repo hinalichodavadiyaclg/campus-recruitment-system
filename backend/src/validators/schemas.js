@@ -567,6 +567,26 @@ export const eligibilityCriteriaSchema = z.object({
   requiresNaandiTraining: z.boolean().default(true)
 });
 
+export const recruitmentStageSchema = z.object({
+  stageId: z
+    .string()
+    .trim()
+    .min(1)
+    .default(() => `stage_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`),
+  name: z.string().trim().min(2, 'Stage name must be at least 2 characters.').max(100),
+  mappedStatus: z
+    .enum(['UNDER_REVIEW', 'SHORTLISTED', 'ASSESSMENT', 'INTERVIEW', 'SELECTED'])
+    .default('UNDER_REVIEW'),
+  order: z.coerce.number().int().min(1),
+  description: z.string().trim().max(500).optional().default(''),
+  isMandatory: z.boolean().default(true)
+});
+
+export const pipelineInputSchema = z.object({
+  version: z.coerce.number().int().min(1).optional(),
+  stages: z.array(recruitmentStageSchema).min(1, 'At least one recruitment stage is required.')
+});
+
 export const jobCreateSchema = z.object({
   body: z
     .object({
@@ -586,6 +606,9 @@ export const jobCreateSchema = z.object({
       vacancies: z.coerce.number().int('Vacancies must be an integer.').min(1, 'At least 1 vacancy is required.'),
       compensation: compensationSchema.optional(),
       selectionProcess: z.array(z.string().trim().min(1).max(100)).optional().default([]),
+      pipelineControl: z.enum(['COMPANY', 'UNIVERSITY']).optional(),
+      companyCanModifyPipeline: z.boolean().optional(),
+      pipeline: pipelineInputSchema.optional(),
       eligibilityMode: eligibilityModeEnum.default('RESTRICTED'),
       eligibilityCriteria: eligibilityCriteriaSchema.optional(),
       deadline: z
@@ -634,6 +657,10 @@ export const jobUpdateSchema = z.object({
       vacancies: z.coerce.number().int().min(1).optional(),
       compensation: compensationSchema.optional(),
       selectionProcess: z.array(z.string().trim().min(1).max(100)).optional(),
+      pipelineControl: z.enum(['COMPANY', 'UNIVERSITY']).optional(),
+      companyCanModifyPipeline: z.boolean().optional(),
+      pipeline: pipelineInputSchema.optional(),
+      pipelineChangeReason: z.string().trim().max(300).optional(),
       eligibilityMode: eligibilityModeEnum.optional(),
       eligibilityCriteria: eligibilityCriteriaSchema.optional(),
       deadline: z
@@ -761,6 +788,399 @@ export const applicationIdParamsSchema = z.object({
   params: z.object({ id: objectId }),
   query: emptyQuery
 });
+
+export const applicationBulkStatusUpdateSchema = z.object({
+  body: z.object({
+    applicationIds: z.array(objectId).min(1, 'At least one application ID must be provided.').max(100),
+    status: z.enum(['UNDER_REVIEW', 'SHORTLISTED', 'ASSESSMENT', 'INTERVIEW', 'SELECTED', 'REJECTED']),
+    note: z.string().trim().max(500).optional(),
+    reviewerNotes: z.string().trim().max(1000).optional()
+  }),
+  params: emptyParams,
+  query: emptyQuery
+});
+
+/* ==========================================================================
+   INTERVIEW & ASSESSMENT MANAGEMENT SCHEMAS
+   ========================================================================== */
+
+export const interviewBusinessId = z
+  .string()
+  .trim()
+  .regex(/^INT-\d{4,}$/i, 'Invalid Interview Business ID format (e.g. INT-0001).');
+
+export const interviewStatusEnum = z.enum([
+  'SCHEDULED',
+  'COMPLETED',
+  'CANCELLED',
+  'RESCHEDULED',
+  'CANDIDATE_ABSENT',
+  'PENDING_FEEDBACK'
+]);
+
+export const interviewTypeEnum = z.enum(['ONLINE', 'OFFLINE']);
+
+export const interviewResultEnum = z.enum([
+  'PENDING',
+  'QUALIFIED',
+  'DISQUALIFIED',
+  'PASSED',
+  'FAILED',
+  'ON_HOLD'
+]);
+
+export const assessmentTypeEnum = z.enum([
+  'APTITUDE',
+  'WRITTEN',
+  'PRACTICAL',
+  'CODING',
+  'BUSINESS_CASE',
+  'SUBJECT_KNOWLEDGE'
+]);
+
+export const assessmentCompletionStatusEnum = z.enum([
+  'PENDING',
+  'SUBMITTED',
+  'EVALUATED',
+  'MISSED'
+]);
+
+export const interviewCreateSchema = z.object({
+  body: z
+    .object({
+      applicationId: objectId,
+      roundNumber: z.coerce.number().int().min(1).optional(),
+      roundName: z.string().trim().min(2, 'Round name must be at least 2 characters.').max(150),
+      interviewType: interviewTypeEnum.default('ONLINE'),
+      scheduledAt: z
+        .string()
+        .refine((d) => !isNaN(new Date(d).getTime()), 'Valid scheduledAt date is required.'),
+      durationMinutes: z.coerce.number().int().min(1).max(1440).default(30),
+      meetingLink: z.string().trim().url('Invalid meeting link URL.').or(z.literal('')).optional().nullable(),
+      venue: z.string().trim().max(300).optional().nullable(),
+      instructions: z.string().trim().max(2000).optional().default(''),
+      interviewerName: z.string().trim().max(100).optional().nullable(),
+      interviewerDesignation: z.string().trim().max(100).optional().nullable(),
+      pipelineStageId: z.string().trim().optional()
+    })
+    .refine(
+      (data) => {
+        if (data.interviewType === 'OFFLINE' && data.venue !== undefined && data.venue !== null) {
+          return data.venue.trim().length > 0;
+        }
+        return true;
+      },
+      { message: 'Venue cannot be empty for offline interviews.', path: ['venue'] }
+    ),
+  params: emptyParams,
+  query: emptyQuery
+});
+
+export const interviewRescheduleSchema = z.object({
+  body: z
+    .object({
+      scheduledAt: z
+        .string()
+        .refine((d) => !isNaN(new Date(d).getTime()), 'Valid scheduledAt date is required.'),
+      durationMinutes: z.coerce.number().int().min(1).max(1440).optional(),
+      meetingLink: z.string().trim().url('Invalid meeting link URL.').or(z.literal('')).optional().nullable(),
+      venue: z.string().trim().max(300).optional().nullable(),
+      instructions: z.string().trim().max(2000).optional(),
+      rescheduleReason: z.string().trim().max(500).optional().nullable()
+    }),
+  params: z.object({ id: z.string().trim().min(1) }),
+  query: emptyQuery
+});
+
+export const interviewCancelSchema = z.object({
+  body: z.object({
+    cancellationReason: z.string().trim().max(500).optional().nullable()
+  }),
+  params: z.object({ id: z.string().trim().min(1) }),
+  query: emptyQuery
+});
+
+export const interviewStatusUpdateSchema = z.object({
+  body: z.object({
+    status: interviewStatusEnum,
+    note: z.string().trim().max(500).optional()
+  }),
+  params: z.object({ id: z.string().trim().min(1) }),
+  query: emptyQuery
+});
+
+export const interviewAttendanceSchema = z.object({
+  body: z.object({
+    attendance: z.enum(['PRESENT', 'ABSENT']),
+    notes: z.string().trim().max(500).optional()
+  }),
+  params: z.object({ id: z.string().trim().min(1) }),
+  query: emptyQuery
+});
+
+export const interviewFeedbackSchema = z.object({
+  body: z.object({
+    feedback: z.string().trim().min(1, 'Feedback is required.').max(5000),
+    rating: z.coerce.number().int().min(1).max(5).optional().nullable(),
+    notes: z.string().trim().max(2000).optional(),
+    interviewerName: z.string().trim().max(100).optional().nullable(),
+    interviewerDesignation: z.string().trim().max(100).optional().nullable(),
+    status: z.enum(['COMPLETED', 'PENDING_FEEDBACK']).optional()
+  }),
+  params: z.object({ id: z.string().trim().min(1) }),
+  query: emptyQuery
+});
+
+export const interviewPublishResultSchema = z.object({
+  body: z.object({
+    result: interviewResultEnum,
+    feedback: z.string().trim().max(5000).optional(),
+    publish: z.boolean().default(true)
+  }),
+  params: z.object({ id: z.string().trim().min(1) }),
+  query: emptyQuery
+});
+
+export const assessmentCreateSchema = z.object({
+  body: z
+    .object({
+      applicationId: objectId,
+      roundNumber: z.coerce.number().int().min(1).optional(),
+      roundName: z.string().trim().min(2).max(150).optional(),
+      assessmentTitle: z.string().trim().min(2, 'Assessment title must be at least 2 characters.').max(150),
+      assessmentType: assessmentTypeEnum,
+      scheduledAt: z
+        .string()
+        .refine((d) => !isNaN(new Date(d).getTime()), 'Valid scheduledAt date is required.'),
+      durationMinutes: z.coerce.number().int().min(1).max(1440).optional().default(60),
+      instructions: z.string().trim().max(2000).optional().default(''),
+      externalUrl: z.string().trim().url('Invalid external assessment URL.').or(z.literal('')).optional().nullable(),
+      venue: z.string().trim().max(300).optional().nullable(),
+      maxMarks: z.coerce.number().min(0).max(1000).optional().nullable(),
+      pipelineStageId: z.string().trim().optional()
+    }),
+  params: emptyParams,
+  query: emptyQuery
+});
+
+export const assessmentUpdateSchema = z.object({
+  body: z
+    .object({
+      assessmentTitle: z.string().trim().min(2).max(150).optional(),
+      assessmentType: assessmentTypeEnum.optional(),
+      scheduledAt: z
+        .string()
+        .refine((d) => !isNaN(new Date(d).getTime()), 'Valid scheduledAt date is required.')
+        .optional(),
+      instructions: z.string().trim().max(2000).optional(),
+      externalUrl: z.string().trim().url('Invalid external assessment URL.').or(z.literal('')).optional().nullable(),
+      venue: z.string().trim().max(300).optional().nullable(),
+      maxMarks: z.coerce.number().min(0).max(1000).optional().nullable(),
+      obtainedMarks: z.coerce.number().min(0).max(1000).optional().nullable(),
+      result: interviewResultEnum.optional(),
+      feedback: z.string().trim().max(5000).optional(),
+      assessmentCompletionStatus: assessmentCompletionStatusEnum.optional(),
+      publishResult: z.boolean().optional()
+    })
+    .refine(
+      (data) => {
+        if (data.maxMarks !== undefined && data.maxMarks !== null && data.obtainedMarks !== undefined && data.obtainedMarks !== null) {
+          return data.obtainedMarks <= data.maxMarks;
+        }
+        return true;
+      },
+      { message: 'Obtained marks cannot exceed maximum marks.', path: ['obtainedMarks'] }
+    ),
+  params: z.object({ id: z.string().trim().min(1) }),
+  query: emptyQuery
+});
+
+export const interviewListQuerySchema = z.object({
+  body: emptyBody,
+  params: emptyParams,
+  query: pagination.extend({
+    jobId: objectId.optional(),
+    studentId: objectId.optional(),
+    candidateId: objectId.optional(),
+    applicationId: objectId.optional(),
+    roundNumber: z.coerce.number().int().min(1).optional(),
+    status: interviewStatusEnum.optional(),
+    interviewType: interviewTypeEnum.optional(),
+    activityCategory: z.enum(['INTERVIEW', 'ASSESSMENT']).optional(),
+    dateFrom: z.string().optional(),
+    dateTo: z.string().optional(),
+    search: z.string().trim().max(100).optional()
+  })
+});
+
+export const interviewIdParamsSchema = z.object({
+  body: emptyBody,
+  params: z.object({ id: z.string().trim().min(1) }),
+  query: emptyQuery
+});
+
+export const applicationIdHistoryParamsSchema = z.object({
+  body: emptyBody,
+  params: z.object({ applicationId: objectId }),
+  query: emptyQuery
+});
+
+/* ==========================================================================
+   PLACEMENT MANAGEMENT SCHEMAS
+   ========================================================================== */
+
+export const placementBusinessId = z
+  .string()
+  .trim()
+  .regex(/^PLAC-\d{4,}$/i, 'Invalid Placement Business ID format (e.g. PLAC-0001).');
+
+export const placementStatusEnum = z.enum([
+  'SELECTED',
+  'OFFERED',
+  'ACCEPTED',
+  'OFFER_DECLINED',
+  'JOINED',
+  'OFFER_REVOKED'
+]);
+
+export const placementIssueOfferSchema = z.object({
+  body: z.object({
+    offeredDesignation: z.string().trim().min(2, 'Offered designation must be at least 2 characters.').max(150),
+    salary: z.coerce.number().min(0, 'Salary must be a non-negative number.'),
+    compensationDetails: z.record(z.any()).optional().nullable(),
+    offerLetterUrl: z
+      .string()
+      .trim()
+      .refine(
+        (val) => !val || val.startsWith('/') || /^https?:\/\//i.test(val),
+        'Offer letter must be a valid uploaded file path or web URL.'
+      )
+      .or(z.literal(''))
+      .optional()
+      .nullable(),
+    offerLetterFileName: z.string().trim().max(255).optional().nullable(),
+    offerLetterFileSize: z.coerce.number().optional().nullable(),
+    offerDeadline: z
+      .string()
+      .refine((d) => !isNaN(new Date(d).getTime()), 'Valid offer deadline date is required.')
+      .optional()
+      .nullable(),
+    offerTerms: z.string().trim().max(3000).optional().nullable(),
+    note: z.string().trim().max(500).optional()
+  }),
+  params: z.object({ id: z.string().trim().min(1) }),
+  query: emptyQuery
+});
+
+export const placementStudentResponseSchema = z.object({
+  body: z.object({
+    response: z.enum(['ACCEPTED', 'DECLINED']),
+    note: z.string().trim().max(1000).optional().nullable()
+  }),
+  params: z.object({ id: z.string().trim().min(1) }),
+  query: emptyQuery
+});
+
+export const placementJoiningUpdateSchema = z.object({
+  body: z.object({
+    joiningDate: z
+      .string()
+      .refine((d) => !isNaN(new Date(d).getTime()), 'Valid joining date is required.'),
+    joiningLocation: z.string().trim().max(255).optional().nullable(),
+    joiningDesignation: z.string().trim().max(150).optional().nullable(),
+    joiningNotes: z.string().trim().max(2000).optional().nullable()
+  }),
+  params: z.object({ id: z.string().trim().min(1) }),
+  query: emptyQuery
+});
+
+export const placementRevokeOfferSchema = z.object({
+  body: z.object({
+    revocationReason: z.string().trim().min(3, 'Revocation reason is required (min 3 characters).').max(1000)
+  }),
+  params: z.object({ id: z.string().trim().min(1) }),
+  query: emptyQuery
+});
+
+export const placementAdminCorrectionSchema = z.object({
+  body: z.object({
+    status: placementStatusEnum.optional(),
+    salary: z.coerce.number().min(0).optional(),
+    offeredDesignation: z.string().trim().min(2).max(150).optional(),
+    joiningDate: z
+      .string()
+      .refine((d) => !isNaN(new Date(d).getTime()), 'Valid joining date is required.')
+      .optional()
+      .nullable(),
+    correctionReason: z.string().trim().min(3, 'Correction reason is required.').max(1000)
+  }),
+  params: z.object({ id: z.string().trim().min(1) }),
+  query: emptyQuery
+});
+
+export const placementListQuerySchema = z.object({
+  body: emptyBody,
+  params: emptyParams,
+  query: pagination.extend({
+    departmentId: objectId.optional(),
+    department: z.string().trim().optional(),
+    courseId: objectId.optional(),
+    course: z.string().trim().optional(),
+    companyId: objectId.optional(),
+    company: z.string().trim().optional(),
+    jobId: objectId.optional(),
+    passingYear: z.coerce.number().int().min(1990).max(2100).optional(),
+    status: placementStatusEnum.optional(),
+    selectedFrom: z.string().optional(),
+    selectedTo: z.string().optional(),
+    selectionDateFrom: z.string().optional(),
+    selectionDateTo: z.string().optional(),
+    joiningFrom: z.string().optional(),
+    joiningTo: z.string().optional(),
+    isJoined: z
+      .union([z.boolean(), z.string().transform((v) => v === 'true')])
+      .optional(),
+    search: z.string().trim().max(100).optional(),
+    sortBy: z.enum(['selectionDate', 'joiningDate', 'salary', 'createdAt', 'status']).optional(),
+    sortOrder: z.enum(['asc', 'desc']).optional()
+  })
+});
+
+export const placementExportQuerySchema = z.object({
+  body: emptyBody,
+  params: emptyParams,
+  query: z.object({
+    departmentId: objectId.optional(),
+    department: z.string().trim().optional(),
+    courseId: objectId.optional(),
+    course: z.string().trim().optional(),
+    companyId: objectId.optional(),
+    company: z.string().trim().optional(),
+    jobId: objectId.optional(),
+    passingYear: z.coerce.number().int().min(1990).max(2100).optional(),
+    status: placementStatusEnum.optional(),
+    selectedFrom: z.string().optional(),
+    selectedTo: z.string().optional(),
+    selectionDateFrom: z.string().optional(),
+    selectionDateTo: z.string().optional(),
+    joiningFrom: z.string().optional(),
+    joiningTo: z.string().optional(),
+    isJoined: z
+      .union([z.boolean(), z.string().transform((v) => v === 'true')])
+      .optional(),
+    search: z.string().trim().max(100).optional(),
+    sortBy: z.enum(['selectionDate', 'joiningDate', 'salary', 'createdAt', 'status']).optional(),
+    sortOrder: z.enum(['asc', 'desc']).optional()
+  })
+});
+
+export const placementIdParamsSchema = z.object({
+  body: emptyBody,
+  params: z.object({ id: z.string().trim().min(1) }),
+  query: emptyQuery
+});
+
+
 
 
 

@@ -565,3 +565,224 @@ export async function dispatchApplicationWithdrawnNotification({ application, jo
     console.error('dispatchApplicationWithdrawnNotification failed:', err.message);
   }
 }
+
+/**
+ * Dispatch notification to student when an interview is scheduled
+ */
+export async function dispatchInterviewScheduledNotification({ interview, job, student, application }) {
+  try {
+    let studentUserId = student?.userId || application?.studentId?.userId;
+    if (!studentUserId) {
+      const targetStudentId = student?._id || interview.studentId?._id || interview.studentId || application?.studentId;
+      if (targetStudentId) {
+        const studentDoc = await Student.findById(targetStudentId).select('userId').lean();
+        if (studentDoc?.userId) studentUserId = studentDoc.userId;
+      }
+    }
+    if (!studentUserId) return;
+
+    const formattedDate = new Date(interview.scheduledAt).toLocaleString();
+    await createNotification({
+      recipientId: studentUserId,
+      type: 'INTERVIEW_SCHEDULED',
+      title: `Interview Scheduled: ${job?.title || 'Recruitment Round'}`,
+      message: `Round ${interview.roundNumber} (${interview.roundName}) has been scheduled for ${formattedDate} (${interview.interviewType || 'ONLINE'}).`,
+      relatedResourceType: 'INTERVIEW',
+      relatedResourceId: interview._id,
+      actionUrl: `#/applications`,
+      dedupKey: `interview_sched_${interview._id}`,
+      metadata: {
+        interviewId: interview._id,
+        applicationId: application?._id || interview.applicationId,
+        jobId: job?._id || interview.jobId,
+        roundNumber: interview.roundNumber
+      }
+    });
+  } catch (err) {
+    console.error('dispatchInterviewScheduledNotification failed:', err.message);
+  }
+}
+
+/**
+ * Dispatch notification to student when an interview is rescheduled
+ */
+export async function dispatchInterviewRescheduledNotification({ interview, job, student, reason }) {
+  try {
+    let studentUserId = student?.userId || interview.studentId?.userId;
+    if (!studentUserId) {
+      const targetStudentId = student?._id || interview.studentId?._id || interview.studentId;
+      if (targetStudentId) {
+        const studentDoc = await Student.findById(targetStudentId).select('userId').lean();
+        if (studentDoc?.userId) studentUserId = studentDoc.userId;
+      }
+    }
+    if (!studentUserId) return;
+
+    const formattedDate = new Date(interview.scheduledAt).toLocaleString();
+    const reasonText = reason ? ` Reason: ${reason}` : '';
+    await createNotification({
+      recipientId: studentUserId,
+      type: 'INTERVIEW_RESCHEDULED',
+      title: `Interview Rescheduled: ${job?.title || 'Recruitment Round'}`,
+      message: `Round ${interview.roundNumber} (${interview.roundName}) has been rescheduled to ${formattedDate}.${reasonText}`,
+      relatedResourceType: 'INTERVIEW',
+      relatedResourceId: interview._id,
+      actionUrl: `#/applications`,
+      dedupKey: `interview_resched_${interview._id}_${new Date(interview.scheduledAt).getTime()}`,
+      metadata: {
+        interviewId: interview._id,
+        roundNumber: interview.roundNumber,
+        newScheduledAt: interview.scheduledAt
+      }
+    });
+  } catch (err) {
+    console.error('dispatchInterviewRescheduledNotification failed:', err.message);
+  }
+}
+
+/**
+ * Dispatch notification to student when an interview is cancelled
+ */
+export async function dispatchInterviewCancelledNotification({ interview, job, student, reason }) {
+  try {
+    let studentUserId = student?.userId || interview.studentId?.userId;
+    if (!studentUserId) {
+      const targetStudentId = student?._id || interview.studentId?._id || interview.studentId;
+      if (targetStudentId) {
+        const studentDoc = await Student.findById(targetStudentId).select('userId').lean();
+        if (studentDoc?.userId) studentUserId = studentDoc.userId;
+      }
+    }
+    if (!studentUserId) return;
+
+    const reasonText = reason ? ` Reason: ${reason}` : '';
+    await createNotification({
+      recipientId: studentUserId,
+      type: 'INTERVIEW_CANCELLED',
+      title: `Interview Cancelled: ${job?.title || 'Recruitment Round'}`,
+      message: `Round ${interview.roundNumber} (${interview.roundName}) for "${job?.title || 'Job'}" has been cancelled.${reasonText}`,
+      relatedResourceType: 'INTERVIEW',
+      relatedResourceId: interview._id,
+      actionUrl: `#/applications`,
+      dedupKey: `interview_cancelled_${interview._id}`,
+      metadata: {
+        interviewId: interview._id,
+        roundNumber: interview.roundNumber
+      }
+    });
+  } catch (err) {
+    console.error('dispatchInterviewCancelledNotification failed:', err.message);
+  }
+}
+
+/**
+ * Dispatch notification to student when interview result is published
+ */
+export async function dispatchInterviewResultPublishedNotification({ interview, job, student }) {
+  try {
+    let studentUserId = student?.userId || interview.studentId?.userId;
+    if (!studentUserId) {
+      const targetStudentId = student?._id || interview.studentId?._id || interview.studentId;
+      if (targetStudentId) {
+        const studentDoc = await Student.findById(targetStudentId).select('userId').lean();
+        if (studentDoc?.userId) studentUserId = studentDoc.userId;
+      }
+    }
+    if (!studentUserId) return;
+
+    await createNotification({
+      recipientId: studentUserId,
+      type: 'INTERVIEW_RESULT_PUBLISHED',
+      title: `Interview Result: ${job?.title || 'Recruitment Round'}`,
+      message: `Your result for Round ${interview.roundNumber} (${interview.roundName}) has been published: ${interview.result}.`,
+      relatedResourceType: 'INTERVIEW',
+      relatedResourceId: interview._id,
+      actionUrl: `#/applications`,
+      dedupKey: `interview_result_${interview._id}_${interview.result}`,
+      metadata: {
+        interviewId: interview._id,
+        roundNumber: interview.roundNumber,
+        result: interview.result
+      }
+    });
+  } catch (err) {
+    console.error('dispatchInterviewResultPublishedNotification failed:', err.message);
+  }
+}
+
+/**
+ * Dispatch notification to student when assessment is scheduled
+ */
+export async function dispatchAssessmentScheduledNotification({ interview, job, student, application }) {
+  try {
+    let studentUserId = student?.userId || application?.studentId?.userId;
+    if (!studentUserId) {
+      const targetStudentId = student?._id || interview.studentId?._id || interview.studentId || application?.studentId;
+      if (targetStudentId) {
+        const studentDoc = await Student.findById(targetStudentId).select('userId').lean();
+        if (studentDoc?.userId) studentUserId = studentDoc.userId;
+      }
+    }
+    if (!studentUserId) return;
+
+    const formattedDate = new Date(interview.scheduledAt).toLocaleString();
+    await createNotification({
+      recipientId: studentUserId,
+      type: 'ASSESSMENT_SCHEDULED',
+      title: `Assessment Scheduled: ${job?.title || 'Assessment Round'}`,
+      message: `Assessment "${interview.roundName}" (${interview.assessmentType || 'General'}) has been scheduled for ${formattedDate}.`,
+      relatedResourceType: 'INTERVIEW',
+      relatedResourceId: interview._id,
+      actionUrl: `#/applications`,
+      dedupKey: `assessment_sched_${interview._id}`,
+      metadata: {
+        interviewId: interview._id,
+        roundNumber: interview.roundNumber,
+        assessmentType: interview.assessmentType
+      }
+    });
+  } catch (err) {
+    console.error('dispatchAssessmentScheduledNotification failed:', err.message);
+  }
+}
+
+/**
+ * Dispatch notification to student when assessment result is published
+ */
+export async function dispatchAssessmentResultPublishedNotification({ interview, job, student }) {
+  try {
+    let studentUserId = student?.userId || interview.studentId?.userId;
+    if (!studentUserId) {
+      const targetStudentId = student?._id || interview.studentId?._id || interview.studentId;
+      if (targetStudentId) {
+        const studentDoc = await Student.findById(targetStudentId).select('userId').lean();
+        if (studentDoc?.userId) studentUserId = studentDoc.userId;
+      }
+    }
+    if (!studentUserId) return;
+
+    const scoreInfo = (interview.obtainedMarks !== undefined && interview.obtainedMarks !== null && interview.maxMarks)
+      ? ` (Score: ${interview.obtainedMarks}/${interview.maxMarks})`
+      : '';
+    await createNotification({
+      recipientId: studentUserId,
+      type: 'ASSESSMENT_RESULT_PUBLISHED',
+      title: `Assessment Result: ${job?.title || 'Assessment Round'}`,
+      message: `Your result for assessment "${interview.roundName}" has been published: ${interview.result}${scoreInfo}.`,
+      relatedResourceType: 'INTERVIEW',
+      relatedResourceId: interview._id,
+      actionUrl: `#/applications`,
+      dedupKey: `assessment_result_${interview._id}_${interview.result}`,
+      metadata: {
+        interviewId: interview._id,
+        roundNumber: interview.roundNumber,
+        result: interview.result,
+        obtainedMarks: interview.obtainedMarks,
+        maxMarks: interview.maxMarks
+      }
+    });
+  } catch (err) {
+    console.error('dispatchAssessmentResultPublishedNotification failed:', err.message);
+  }
+}
+

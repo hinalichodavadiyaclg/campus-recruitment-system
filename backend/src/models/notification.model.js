@@ -26,6 +26,12 @@ const notificationSchema = new mongoose.Schema(
         'WORKSHOP_UPDATED',
         'WORKSHOP_CERTIFICATE_ISSUED',
         'WORKSHOP_CERTIFICATE_REVOKED',
+        'INTERVIEW_SCHEDULED',
+        'INTERVIEW_RESCHEDULED',
+        'INTERVIEW_CANCELLED',
+        'INTERVIEW_RESULT_PUBLISHED',
+        'ASSESSMENT_SCHEDULED',
+        'ASSESSMENT_RESULT_PUBLISHED',
         'SYSTEM'
       ],
       default: 'SYSTEM'
@@ -44,7 +50,7 @@ const notificationSchema = new mongoose.Schema(
     },
     relatedResourceType: {
       type: String,
-      enum: ['JOB', 'APPLICATION', 'WORKSHOP', 'SYSTEM'],
+      enum: ['JOB', 'APPLICATION', 'WORKSHOP', 'INTERVIEW', 'SYSTEM'],
       default: 'SYSTEM'
     },
     relatedResourceId: {

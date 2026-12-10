@@ -3,6 +3,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { companyService } from '../../services/company.service.js';
 import { jobService } from '../../services/job.service.js';
 import { applicationService } from '../../services/application.service.js';
+import { placementService } from '../../services/placement.service.js';
 import { PortalLayout } from '../../components/layout/PortalLayout.jsx';
 import {
   BuildingIcon,
@@ -45,7 +46,7 @@ export function CompanyDashboard() {
           companyService.getMyProfile(),
           canReadJobs ? jobService.listJobs({ limit: 5 }) : Promise.resolve({ jobs: [], total: 0 }),
           canReadApps ? applicationService.listApplications({ limit: 50 }) : Promise.resolve({ items: [], total: 0 }),
-          canReadApps ? applicationService.listApplications({ status: 'SELECTED', limit: 1 }) : Promise.resolve({ items: [], total: 0 }),
+          placementService.listPlacements({ limit: 1 }),
           canReadApps ? applicationService.listApplications({ status: 'INTERVIEW', limit: 10 }) : Promise.resolve({ items: [], total: 0 })
         ]);
 
@@ -69,11 +70,8 @@ export function CompanyDashboard() {
             setRecentApplications([]);
             setApplicationsCount(0);
           }
-          if (canReadApps && placedRes.status === 'fulfilled') {
-            setPlacementsCount(placedRes.value?.total ?? 0);
-          } else if (canReadApps && appsRes.status === 'fulfilled') {
-            const placed = (appsRes.value?.items || []).filter((a) => a.status === 'SELECTED').length;
-            setPlacementsCount(placed);
+          if (placedRes.status === 'fulfilled' && placedRes.value) {
+            setPlacementsCount(placedRes.value?.statistics?.totalJoined ?? 0);
           } else {
             setPlacementsCount(0);
           }
@@ -551,8 +549,8 @@ export function CompanyDashboard() {
               )}
 
               {/* Action 4: View Placements */}
-              {has('APPLICATION_READ') && (
-                <a href="#/applications?status=SELECTED" className="company-action-card view-placements">
+              {(has('APPLICATION_READ') || has('PLACEMENT_READ')) && (
+                <a href="#/placements" className="company-action-card view-placements">
                   <div className="company-action-top">
                     <UsersIcon size={22} color="#d97706" />
                     <ChevronRightIcon size={16} />

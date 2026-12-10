@@ -6,6 +6,8 @@ const statusHistorySchema = new Schema(
   {
     previousStatus: { type: String },
     newStatus: { type: String, required: true },
+    stageId: { type: String, trim: true },
+    stageName: { type: String, trim: true },
     changedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     changedAt: { type: Date, default: Date.now },
     note: { type: String, trim: true }
@@ -38,6 +40,9 @@ const jobSnapshotSchema = new Schema(
     vacancies: { type: Number, required: true },
     compensation: { type: Schema.Types.Mixed },
     selectionProcess: [{ type: String }],
+    pipelineVersion: { type: Number, default: 1 },
+    pipelineControl: { type: String, default: 'COMPANY' },
+    pipelineStages: [{ type: Schema.Types.Mixed }],
     deadline: { type: Date, required: true },
     recruitmentRound: { type: Number, default: 1 }
   },
@@ -94,6 +99,16 @@ const applicationSchema = new Schema(
       default: 1,
       min: 1,
       max: 3
+    },
+    pipelineVersion: {
+      type: Number,
+      required: true,
+      default: 1,
+      min: 1
+    },
+    currentStageId: {
+      type: String,
+      trim: true
     },
     status: {
       type: String,
