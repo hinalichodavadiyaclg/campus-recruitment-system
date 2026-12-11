@@ -1126,8 +1126,7 @@ export function StudentJobOpportunitiesView() {
                         ) : isSelected ? (
                           <button
                             type="button"
-                            className="job-btn-applied"
-                            style={{ background: '#16a34a', borderColor: '#16a34a' }}
+                            className="job-btn-selected"
                             onClick={() => setSelectedJobForDetails(job)}
                           >
                             <CheckCircleIcon size={14} /> Selected

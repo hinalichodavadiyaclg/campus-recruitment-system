@@ -943,6 +943,32 @@
   background: #d1fae5;
 }
 
+.job-btn-selected {
+  padding: 5px 10px;
+  font-size: 0.81rem;
+  font-weight: 600;
+  border-radius: 6px;
+  background: #dcfce7;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: background 0.15s ease;
+  min-height: 33px;
+}
+
+.job-btn-selected:hover {
+  background: #bbf7d0;
+}
+
+.job-btn-selected:focus-visible {
+  outline: 2px solid #166534;
+  outline-offset: 2px;
+}
+
 .job-btn-ineligible {
   padding: 5px 10px;
   font-size: 0.81rem;
